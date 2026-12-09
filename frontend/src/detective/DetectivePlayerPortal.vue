@@ -173,19 +173,90 @@ const visibleDocuments = computed(() => {
 })
 
 const docTypeLabelMap = {
-  CRIME_SCENE: { folderTitle: 'Hiện trường và giám định', short: 'HIỆN TRƯỜNG' },
-  FORENSIC_REPORT: { folderTitle: 'Giám định & Pháp y', short: 'GIÁM ĐỊNH' },
-  WITNESS_STATEMENT: { folderTitle: 'Lời khai nhân chứng', short: 'LỜI KHAI' },
-  SUSPECT_INTERVIEW: { folderTitle: 'Biên bản nghi phạm', short: 'THẨM VẤN' },
-  DIGITAL_LOG: { folderTitle: 'Điện thoại và tin nhắn', short: 'TIN NHẮN' },
-  FINANCIAL_RECORD: { folderTitle: 'Giao dịch & Tài chính', short: 'TÀI CHÍNH' },
-  MEDICAL_REPORT: { folderTitle: 'Thuốc và y tế', short: 'Y TẾ' },
-  PRESS_ARCHIVE: { folderTitle: 'Tư liệu báo chí', short: 'BÁO CHÍ' },
-  OTHER_DOSSIER: { folderTitle: 'Hồ sơ bổ sung', short: 'TÀI LIỆU' }
+  AUTOPSY_REPORT: { folderTitle: 'Khám nghiệm & Pháp y', short: 'PHÁP Y', defaultHeading: 'BIÊN BẢN KHÁM NGHIỆM TỬ THI' },
+  FORENSIC_REPORT: { folderTitle: 'Hiện trường & Giám định', short: 'HIỆN TRƯỜNG', defaultHeading: 'BIÊN BẢN KHÁM NGHIỆM HIỆN TRƯỜNG' },
+  WITNESS_STATEMENT: { folderTitle: 'Biên bản lời khai', short: 'LỜI KHAI', defaultHeading: 'BIÊN BẢN GHI LỜI KHAI' },
+  SUSPECT_STATEMENT: { folderTitle: 'Biên bản thẩm vấn', short: 'THẨM VẤN', defaultHeading: 'BIÊN BẢN GHI LỜI KHAI' },
+  CAMERA_LOG: { folderTitle: 'Camera & Dữ liệu số', short: 'CAMERA', defaultHeading: 'BIÊN BẢN TRÍCH XUẤT DỮ LIỆU CAMERA' },
+  MESSAGE_LOG: { folderTitle: 'Điện thoại & Tin nhắn', short: 'TIN NHẮN', defaultHeading: 'BIÊN BẢN TRÍCH XUẤT TIN NHẮN' },
+  FINANCIAL_RECORD: { folderTitle: 'Giao dịch & Tài chính', short: 'TÀI CHÍNH', defaultHeading: 'BÁO CÁO ĐỐI SOÁT TÀI CHÍNH' },
+  SCHEDULE_LOG: { folderTitle: 'Nhật ký & Lịch trình', short: 'LỊCH TRÌNH', defaultHeading: 'NHẬT KÝ KIỂM SOÁT RA VÀO' },
+  OTHER: { folderTitle: 'Hồ sơ bổ sung', short: 'HỒ SƠ', defaultHeading: 'TÀI LIỆU ĐIỀU TRA BỔ SUNG' }
 }
 
 function getDocTypeMeta(type) {
-  return docTypeLabelMap[type] || { folderTitle: type || 'Tài liệu điều tra', short: type || 'HỒ SƠ' }
+  return docTypeLabelMap[type] || docTypeLabelMap.OTHER
+}
+
+function parseOfficialDocument(doc) {
+  const lines = (doc.contentBody || '').split(/\r?\n/)
+  const meta = {
+    agency: 'CƠ QUAN ĐIỀU TRA CKAT',
+    unit: 'ĐỘI ĐIỀU TRA TỔNG HỢP',
+    docNumber: `${store.activeRoom?.caseDetail?.summary?.caseCode || 'CKAT'}-${doc.docCode}`,
+    placeDate: 'Hồ sơ lưu hành nội bộ (Hư cấu)',
+    heading: getDocTypeMeta(doc.docType).defaultHeading,
+    subHeading: `(Hồ sơ số ${doc.docCode})`,
+    signerLeftLabel: doc.docType === 'WITNESS_STATEMENT' || doc.docType === 'SUSPECT_STATEMENT' ? 'NGƯỜI KHAI' : 'NGƯỜI CHỨNG KIẾN',
+    signerLeftName: '',
+    signerRightLabel: 'NGƯỜI LẬP BIÊN BẢN',
+    signerRightName: 'Thượng úy Trần Minh Khoa',
+    stampText: 'ĐỘI ĐIỀU TRA ★ CKAT (HƯ CẤU)'
+  }
+
+  const bodyLines = []
+  for (const raw of lines) {
+    const trimmed = raw.trim()
+    if (trimmed.startsWith('CƠ QUAN:')) meta.agency = trimmed.slice(8).trim()
+    else if (trimmed.startsWith('ĐƠN VỊ:')) meta.unit = trimmed.slice(7).trim()
+    else if (trimmed.startsWith('SỐ:')) meta.docNumber = trimmed.slice(3).trim()
+    else if (trimmed.startsWith('NGÀY LẬP:')) meta.placeDate = trimmed.slice(9).trim()
+    else if (trimmed.startsWith('TIÊU ĐỀ:')) meta.heading = trimmed.slice(8).trim()
+    else if (trimmed.startsWith('PHỤ ĐỀ:')) meta.subHeading = trimmed.slice(7).trim()
+    else if (trimmed.startsWith('NGƯỜI KHAI:')) meta.signerLeftName = trimmed.slice(11).trim()
+    else if (trimmed.startsWith('NGƯỜI LẬP:')) meta.signerRightName = trimmed.slice(10).trim()
+    else bodyLines.push(raw)
+  }
+
+  // Group body lines into paragraphs, section titles, Q&A rows, and pipe tables
+  const blocks = []
+  let i = 0
+  while (i < bodyLines.length) {
+    const line = bodyLines[i].trim()
+    if (!line) {
+      i++
+      continue
+    }
+    if (line.startsWith('|')) {
+      const tableRows = []
+      while (i < bodyLines.length && bodyLines[i].trim().startsWith('|')) {
+        const rowLine = bodyLines[i].trim()
+        const cells = rowLine.slice(1, rowLine.endsWith('|') ? -1 : undefined).split('|').map(c => c.trim())
+        if (!cells.every(c => /^-+$/.test(c.replace(/:/g, '')))) {
+          tableRows.push(cells)
+        }
+        i++
+      }
+      if (tableRows.length) {
+        blocks.push({ type: 'table', headers: tableRows[0], rows: tableRows.slice(1) })
+      }
+      continue
+    }
+    if (/^(I|II|III|IV|V)\.\s+/.test(line)) {
+      blocks.push({ type: 'section', text: line })
+    } else if (line.startsWith('Hỏi:') || line.startsWith('Đáp:')) {
+      const colonIdx = line.indexOf(':')
+      blocks.push({ type: 'qa', speaker: line.slice(0, colonIdx + 1), text: line.slice(colonIdx + 1).trim() })
+    } else if (/^\d+\.\s+[^.]+\./.test(line)) {
+      const firstDot = line.indexOf('.', line.indexOf('.') + 1)
+      blocks.push({ type: 'numbered', lead: line.slice(0, firstDot + 1), rest: line.slice(firstDot + 1).trim() })
+    } else {
+      blocks.push({ type: 'paragraph', text: line })
+    }
+    i++
+  }
+
+  return { meta, blocks }
 }
 
 const folderGroups = computed(() => {
@@ -805,8 +876,11 @@ function parseOptions(optionsJson) {
             ></div>
             <div class="ckat-polaroid">
               <div class="ckat-polaroid-avatar">
-                <span>{{ charInitials(ch.name) }}</span>
-                <span style="font-size:9px;font-weight:700;color:#4b5563;">{{ ch.charCode }}</span>
+                <img v-if="ch.avatarUrl" :src="ch.avatarUrl" :alt="ch.name" class="ckat-polaroid-img">
+                <template v-else>
+                  <span>{{ charInitials(ch.name) }}</span>
+                  <span style="font-size:9px;font-weight:700;color:#4b5563;">{{ ch.charCode }}</span>
+                </template>
                 <div v-if="ch.roleType === 'VICTIM'" class="ckat-victim-stamp">NẠN NHÂN</div>
               </div>
               <div class="ckat-polaroid-name" :title="ch.name">{{ ch.name }}</div>
@@ -833,9 +907,10 @@ function parseOptions(optionsJson) {
             <div class="ckat-doc-sheet">
               <div v-if="!viewedDocs.includes(doc.docCode)" class="ckat-doc-new-pill">MỚI</div>
               <div>
+                <img v-if="doc.assetUrl" :src="doc.assetUrl" :alt="doc.title" class="ckat-doc-thumb">
                 <div class="ckat-doc-sheet-type">{{ getDocTypeMeta(doc.docType).short }}</div>
                 <div class="ckat-doc-sheet-title">{{ doc.title }}</div>
-                <div class="ckat-doc-sheet-preview">{{ doc.contentBody }}</div>
+                <div v-if="!doc.assetUrl" class="ckat-doc-sheet-preview">{{ doc.contentBody }}</div>
               </div>
               <div style="font-size:9px;color:#78716c;margin-top:6px;display:flex;justify-content:space-between;">
                 <span>{{ doc.docCode }}</span>
@@ -896,24 +971,112 @@ function parseOptions(optionsJson) {
       </div>
     </section>
 
-    <!-- MODAL: DOCUMENT READER & HIGHLIGHTS -->
+    <!-- MODAL: OFFICIAL DOCUMENT PAPER & HIGHLIGHTS -->
     <div v-if="activeDocObject" class="ckat-modal-backdrop" @click.self="openedDocCode = null">
-      <div class="ckat-modal-card">
+      <div class="ckat-modal-card ckat-paper-modal">
         <div class="d-flex justify-content-between align-items-start mb-3 gap-2">
           <div>
-            <span class="ckat-badge crimson me-2">{{ activeDocObject.docCode }}</span>
-            <span class="ckat-badge">{{ getDocTypeMeta(activeDocObject.docType).folderTitle }}</span>
-            <h4 class="mt-2 mb-0">{{ activeDocObject.title }}</h4>
+            <div style="font-size:18px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#f9fafb;">
+              {{ activeDocObject.title }}
+            </div>
+            <div style="font-size:11px;letter-spacing:0.14em;color:#9ca3af;text-transform:uppercase;margin-top:2px;">
+              {{ activeDocObject.docCode }} · {{ getDocTypeMeta(activeDocObject.docType).folderTitle }} · MỞ TỪ HỒ SƠ VỤ ÁN
+            </div>
           </div>
           <button class="ckat-btn" @click="openedDocCode = null">✕ Đóng</button>
         </div>
 
-        <div class="row g-3">
-          <div class="col-12 col-lg-7">
-            <div class="p-3" style="background:#faf6eb;color:#1e293b;border-radius:6px;line-height:1.75;white-space:pre-wrap;font-size:14px;">{{ activeDocObject.contentBody }}</div>
+        <div class="row g-3 align-items-start">
+          <div class="col-12 col-lg-8">
+            <div class="ckat-paper-sheet">
+              <div class="ckat-paper-staple"></div>
+              <template v-for="parsed in [parseOfficialDocument(activeDocObject)]" :key="activeDocObject.docCode">
+                <div class="ckat-paper-masthead">
+                  <div>
+                    <div style="text-transform:uppercase;">{{ parsed.meta.agency }}</div>
+                    <div class="ckat-paper-rule" style="text-transform:uppercase;">{{ parsed.meta.unit }}</div>
+                    <div style="margin-top:4px;font-size:12px;">Số: {{ parsed.meta.docNumber }}</div>
+                  </div>
+                  <div>
+                    <div style="font-weight:800;text-transform:uppercase;">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
+                    <div class="ckat-paper-rule">Độc lập - Tự do - Hạnh phúc</div>
+                    <div style="margin-top:4px;font-style:italic;font-size:12px;">{{ parsed.meta.placeDate }}</div>
+                  </div>
+                </div>
+
+                <div class="ckat-paper-heading">
+                  <h3>{{ parsed.meta.heading }}</h3>
+                  <div class="ckat-paper-sub">{{ parsed.meta.subHeading }}</div>
+                </div>
+
+                <div v-if="activeDocObject.assetUrl" class="ckat-paper-photo-frame">
+                  <img :src="activeDocObject.assetUrl" :alt="activeDocObject.title">
+                  <div style="font-size:12px;color:#52525b;font-style:italic;margin-top:6px;">
+                    Ảnh vật chứng / Trích xuất đính kèm hồ sơ {{ activeDocObject.docCode }}
+                  </div>
+                </div>
+
+                <template v-for="(blk, bIdx) in parsed.blocks" :key="bIdx">
+                  <div v-if="blk.type === 'section'" class="ckat-paper-sec">{{ blk.text }}</div>
+                  <p v-else-if="blk.type === 'numbered'" class="ckat-paper-p">
+                    <strong>{{ blk.lead }}</strong> {{ blk.rest }}
+                  </p>
+                  <p v-else-if="blk.type === 'qa'" class="ckat-qa-block">
+                    <strong>{{ blk.speaker }}</strong> {{ blk.text }}
+                  </p>
+                  <table v-else-if="blk.type === 'table'" class="ckat-paper-table">
+                    <thead>
+                      <tr>
+                        <th v-for="(h, hi) in blk.headers" :key="hi">{{ h }}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="(r, ri) in blk.rows" :key="ri">
+                        <td v-for="(cell, ci) in r" :key="ci">{{ cell }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                  <p v-else class="ckat-paper-p">{{ blk.text }}</p>
+                </template>
+
+                <div class="ckat-signature-grid">
+                  <div>
+                    <div style="font-weight:800;text-transform:uppercase;font-size:12px;">{{ parsed.meta.signerLeftLabel }}</div>
+                    <div style="font-style:italic;font-size:11px;color:#52525b;">(Ký, ghi rõ họ tên)</div>
+                    <svg viewBox="0 0 140 44" style="width:120px;height:40px;margin:6px auto 2px;display:block;">
+                      <path d="M14,30 Q30,10 42,26 T72,22 Q88,12 104,28 T126,24" fill="none" stroke="#1d4ed8" stroke-width="2" stroke-linecap="round" />
+                    </svg>
+                    <div style="font-weight:700;color:#1e3a8a;">{{ parsed.meta.signerLeftName || 'Đã ký' }}</div>
+                  </div>
+                  <div>
+                    <div style="font-weight:800;text-transform:uppercase;font-size:12px;">{{ parsed.meta.signerRightLabel }}</div>
+                    <div style="font-style:italic;font-size:11px;color:#52525b;">(Ký, ghi rõ họ tên)</div>
+                    <svg viewBox="0 0 140 44" style="width:120px;height:40px;margin:6px auto 2px;display:block;">
+                      <path d="M18,24 C28,8 46,34 60,18 S88,30 116,16" fill="none" stroke="#18181b" stroke-width="2" stroke-linecap="round" />
+                    </svg>
+                    <div style="font-weight:700;">{{ parsed.meta.signerRightName }}</div>
+                  </div>
+
+                  <!-- Red Circular Stamp Seal SVG -->
+                  <svg viewBox="0 0 120 120" class="ckat-stamp-seal">
+                    <circle cx="60" cy="60" r="52" fill="none" stroke="#b91c1c" stroke-width="3" />
+                    <circle cx="60" cy="60" r="46" fill="none" stroke="#b91c1c" stroke-width="1" />
+                    <circle cx="60" cy="60" r="30" fill="none" stroke="#b91c1c" stroke-width="1" />
+                    <polygon points="60,46 63.5,56 74,56 65.5,62 68.5,72 60,66 51.5,72 54.5,62 46,56 56.5,56" fill="#b91c1c" />
+                    <text x="60" y="25" text-anchor="middle" fill="#b91c1c" font-size="8" font-weight="800">CKAT DETECTIVE</text>
+                    <text x="60" y="102" text-anchor="middle" fill="#b91c1c" font-size="7.5" font-weight="800">TÀI LIỆU HƯ CẤU</text>
+                  </svg>
+                </div>
+
+                <div class="ckat-paper-footer">
+                  <span>Số: {{ parsed.meta.docNumber }} · Tài liệu hư cấu dùng cho trò chơi</span>
+                  <span>Trang 1/1</span>
+                </div>
+              </template>
+            </div>
           </div>
 
-          <div class="col-12 col-lg-5">
+          <div class="col-12 col-lg-4">
             <div class="ckat-card mb-3">
               <b class="d-block mb-2">Highlight & Ghi chú trên tài liệu này</b>
               <form @submit.prevent="submitHighlight" class="d-flex flex-column gap-2">

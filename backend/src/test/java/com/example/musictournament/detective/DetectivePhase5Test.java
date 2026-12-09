@@ -289,4 +289,43 @@ class DetectivePhase5Test {
                 .andExpect(jsonPath("$.outcomeTier").value("WRONG_ACCUSED"))
                 .andExpect(jsonPath("$.endingCode").value("END-02"));
     }
+
+    @Test
+    void seededSerialAssassinationCaseIsPublishedAndPlayable() throws Exception {
+        JsonNode published = json.readTree(mvc.perform(get("/api/detective/cases"))
+                        .andExpect(status().isOk())
+                        .andReturn().getResponse().getContentAsString());
+        JsonNode serial = null;
+        for (JsonNode c : published) {
+            if ("CKAT-SA-01".equals(c.get("caseCode").asText())) {
+                serial = c;
+                break;
+            }
+        }
+        assertThat(serial).isNotNull();
+        long saCaseId = serial.get("id").asLong();
+
+        JsonNode detail = json.readTree(mvc.perform(get("/api/detective/cases/" + saCaseId))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.characters.length()").value(5))
+                        .andReturn().getResponse().getContentAsString());
+        assertThat(detail.toString())
+                .contains("/detective-cases/serial-01/char-01-victim.jpg")
+                .doesNotContain("Hải Đăng tự ngắt cầu dao CAM-01 ngay cạnh phòng mình");
+
+        JsonNode room = json.readTree(mvc.perform(post("/api/detective/rooms")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "caseId", saCaseId,
+                                "playerKey", "sa-player",
+                                "displayName", "Thám tử Khoa"
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.documents.length()").value(9))
+                .andExpect(jsonPath("$.chaptersPackage.chapters.length()").value(3))
+                .andReturn().getResponse().getContentAsString());
+        assertThat(room.get("documents").toString())
+                .contains("/detective-cases/serial-01/evd-scene.jpg")
+                .contains("/detective-cases/serial-01/evd-cctv.jpg");
+    }
 }

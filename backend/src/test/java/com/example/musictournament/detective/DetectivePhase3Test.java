@@ -126,7 +126,7 @@ class DetectivePhase3Test {
         mvc.perform(get("/api/detective/admin/research/overview")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.originalCount").value(1))
+                .andExpect(jsonPath("$.originalCount").value(2))
                 .andExpect(jsonPath("$.recommendedNextType").value("HISTORICAL_INSPIRATION"));
 
         // 6. Verify Internal AI endpoints reject public & accept X-Internal-AI-Key
