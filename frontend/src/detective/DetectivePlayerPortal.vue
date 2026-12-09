@@ -12,11 +12,15 @@ const errMsg = ref('')
 const boardToast = ref('')
 let toastTimer = null
 
-// Screen flow: 'intro' (Vào ca trực) -> 'board' (Bảng ghim điều tra)
-const showDutyIntro = ref(true)
+// Screen flow: 'duty' (Vào ca trực) -> 'call' (Cuộc gọi báo án) -> 'board' (Bảng ghim điều tra)
+const introStep = ref('duty') // 'duty' | 'call' | 'board'
 const soundEnabled = ref(false)
+const soundVolume = ref(0.75)
 const currentClock = ref('')
 const selectedChapterOrder = ref(1)
+const activeQuestionCode = ref('')
+const revealedHints = ref([])
+const hintExpanded = ref(false)
 
 // Corkboard Viewport (Pan & Zoom)
 const viewportRef = ref(null)
@@ -82,14 +86,16 @@ function loadRoomUiState() {
     redStrings.value = JSON.parse(localStorage.getItem(storageKey('strings')) || '[]')
     unsealedFolders.value = JSON.parse(localStorage.getItem(storageKey('unsealed')) || '[]')
     viewedDocs.value = JSON.parse(localStorage.getItem(storageKey('viewed')) || '[]')
+    revealedHints.value = JSON.parse(localStorage.getItem(storageKey('hints')) || '[]')
     const skippedIntro = localStorage.getItem(storageKey('intro_done')) === '1'
-    showDutyIntro.value = !skippedIntro
+    introStep.value = skippedIntro ? 'board' : 'duty'
   } catch {
     cardPositions.value = {}
     redStrings.value = []
     unsealedFolders.value = []
     viewedDocs.value = []
-    showDutyIntro.value = true
+    revealedHints.value = []
+    introStep.value = 'duty'
   }
   selectedChapterOrder.value = store.activeRoom.currentChapterOrder || 1
   ensureDefaultPositions()
@@ -102,11 +108,39 @@ function saveRoomUiState() {
     localStorage.setItem(storageKey('strings'), JSON.stringify(redStrings.value))
     localStorage.setItem(storageKey('unsealed'), JSON.stringify(unsealedFolders.value))
     localStorage.setItem(storageKey('viewed'), JSON.stringify(viewedDocs.value))
+    localStorage.setItem(storageKey('hints'), JSON.stringify(revealedHints.value))
   } catch {}
 }
 
-function enterDutyShift() {
-  showDutyIntro.value = false
+function playDeskPhoneTone() {
+  if (!soundEnabled.value) return
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext
+    if (!AudioCtx) return
+    const ctx = new AudioCtx()
+    const vol = Math.max(0.02, Math.min(0.25, soundVolume.value * 0.14))
+    ;[0, 0.22].forEach(delay => {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = 'sine'
+      osc.frequency.setValueAtTime(delay === 0 ? 440 : 480, ctx.currentTime + delay)
+      gain.gain.setValueAtTime(vol, ctx.currentTime + delay)
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + delay + 0.16)
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+      osc.start(ctx.currentTime + delay)
+      osc.stop(ctx.currentTime + delay + 0.17)
+    })
+  } catch {}
+}
+
+function startDutyCall() {
+  introStep.value = 'call'
+  playDeskPhoneTone()
+}
+
+function enterCorkboard() {
+  introStep.value = 'board'
   try {
     localStorage.setItem(storageKey('intro_done'), '1')
   } catch {}
@@ -322,7 +356,74 @@ const isHost = computed(() => store.activeRoom?.hostPlayerKey === store.playerKe
 const teamScore = computed(() => {
   if (store.activeRoom?.confrontation) return store.activeRoom.confrontation.teamScore
   const agreed = (store.activeRoom?.teamDecisions || []).filter(d => d.consensusReached).length
-  return 1000 + agreed * 50
+  const penalty = revealedHints.value.length * 100
+  return Math.max(0, 1000 + agreed * 50 - penalty)
+})
+
+const solvedQuestionsCount = computed(
+  () => visibleQuestions.value.filter(q => decisionFor(q.questionCode)?.consensusReached).length
+)
+
+const activeInterrogationQuestion = computed(() => {
+  const qs = visibleQuestions.value
+  if (!qs.length) return null
+  const found = qs.find(q => q.questionCode === activeQuestionCode.value)
+  if (found) return found
+  return qs.find(q => !decisionFor(q.questionCode)?.consensusReached) || qs[0]
+})
+
+const activeInterrogationIndex = computed(() => {
+  if (!activeInterrogationQuestion.value) return 0
+  return visibleQuestions.value.findIndex(q => q.questionCode === activeInterrogationQuestion.value.questionCode)
+})
+
+const callBriefingLines = computed(() => {
+  const summary = store.activeRoom?.caseDetail?.summary
+  if (!summary) return []
+  if (summary.caseCode === 'CKAT-SA-01') {
+    return [
+      { speaker: 'KHOA', role: 'khoa', text: 'Alô. Thượng úy Khoa đây. Anh chị nghe cho kỹ giùm tôi.' },
+      {
+        speaker: 'KHOA',
+        role: 'khoa',
+        text: 'Tôi đang ở khu tập thể Thanh Hà giữa cơn mưa lớn. Hiện trường tầng 4 vừa phát hiện thi thể thứ ba — cách bố trí giống hệt hai vụ đêm mưa trước đó.'
+      },
+      {
+        speaker: 'KHOA',
+        role: 'khoa',
+        text: 'Bên ngoài cửa khóa trái, bác sĩ trực ban đầu nghĩ là đột tử tim mạch. Nhưng tại hiện trường có mùi hương thảo dược lạ và một chiếc bật lửa xanh nằm sát chân tường.'
+      },
+      {
+        speaker: 'KHOA',
+        role: 'khoa',
+        text: 'Tôi chưa cho khép hồ sơ. Toàn bộ biên bản, ảnh trích xuất camera và lời khai nhân chứng đã đẩy về bảng ghim của tổ. Đọc kỹ đối chiếu rồi báo ngay cho tôi.'
+      },
+      { speaker: 'BẠN', role: 'you', text: 'Rõ. Có hồ sơ là tôi đọc ngay.' }
+    ]
+  }
+  const victim = characters.value.find(c => c.roleType === 'VICTIM')
+  const firstBriefing = chapters.value[0]?.briefing || ''
+  return [
+    { speaker: 'KHOA', role: 'khoa', text: 'Alô. Thượng úy Khoa đây. Anh chị nhận ca trực rồi chứ?' },
+    {
+      speaker: 'KHOA',
+      role: 'khoa',
+      text: `Tôi đang có mặt tại hiện trường vụ án "${summary.title}" (${summary.caseCode}). ${summary.publicDescription}`
+    },
+    {
+      speaker: 'KHOA',
+      role: 'khoa',
+      text: victim
+        ? `Nạn nhân được xác định là ${victim.name}. ${firstBriefing}`
+        : firstBriefing || 'Cấp trên vừa mở hồ sơ điều tra, nhiều chi tiết chưa khớp lời khai ban đầu.'
+    },
+    {
+      speaker: 'KHOA',
+      role: 'khoa',
+      text: 'Hồ sơ niêm phong tôi đã gửi hết về bảng ghim của tổ. Anh chị bóc niêm phong đọc kỹ từng tờ rồi báo cáo lại tôi ngay.'
+    },
+    { speaker: 'BẠN', role: 'you', text: 'Rõ. Có hồ sơ là tôi đọc ngay.' }
+  ]
 })
 
 function ensureDefaultPositions() {
@@ -659,6 +760,114 @@ function parseOptions(optionsJson) {
     return []
   }
 }
+
+function optionLetter(idx) {
+  return String.fromCharCode(65 + idx)
+}
+
+function openSubmitOverlay() {
+  activeDrawer.value = 'submit'
+  submitSubTab.value = store.activeRoom?.confrontation ? 'confront' : 'questions'
+  const q = activeInterrogationQuestion.value
+  if (q) {
+    activeQuestionCode.value = q.questionCode
+    const existing = decisionFor(q.questionCode)
+    if (existing && !decisionInputs.value[q.questionCode]) {
+      decisionInputs.value[q.questionCode] = existing.selectedAnswer
+    }
+    hintExpanded.value = revealedHints.value.includes(q.questionCode)
+  }
+}
+
+function selectMissionQuestion(q) {
+  activeQuestionCode.value = q.questionCode
+  const existing = decisionFor(q.questionCode)
+  if (existing && !decisionInputs.value[q.questionCode]) {
+    decisionInputs.value[q.questionCode] = existing.selectedAnswer
+  }
+  hintExpanded.value = revealedHints.value.includes(q.questionCode)
+}
+
+function selectChoiceOption(q, opt) {
+  decisionInputs.value = {
+    ...decisionInputs.value,
+    [q.questionCode]: opt
+  }
+}
+
+async function submitActiveQuestion(q) {
+  const existing = decisionFor(q.questionCode)
+  const chosen = decisionInputs.value[q.questionCode] || existing?.selectedAnswer || ''
+  if (!chosen.trim()) {
+    errMsg.value = 'Hãy chọn hoặc nhập một phương án trước khi gửi Thượng úy Khoa.'
+    return
+  }
+  await proposeOrAgree(q, chosen)
+}
+
+function toggleHintForActiveQ(q) {
+  if (!q) return
+  if (!revealedHints.value.includes(q.questionCode)) {
+    revealedHints.value = [...revealedHints.value, q.questionCode]
+    saveRoomUiState()
+    showToast('Đã mở manh mối nghiệp vụ (-100 điểm hồ sơ).')
+  }
+  hintExpanded.value = !hintExpanded.value
+}
+
+function hintTextForQuestion(q) {
+  if (!q) return ''
+  const ch = chapters.value.find(c => c.chapterCode === q.chapterCode)
+  const chapterDocCodes = (store.activeRoom?.chaptersPackage?.chapterDocuments || [])
+    .filter(cd => cd.chapterCode === q.chapterCode)
+    .map(cd => cd.docCode)
+  const relatedDocs = visibleDocuments.value
+    .filter(d => !chapterDocCodes.length || chapterDocCodes.includes(d.docCode))
+    .slice(0, 3)
+    .map(d => `${d.docCode} (${d.title})`)
+    .join(', ')
+  const chBrief = ch?.briefing ? `Ghi chú chặng ${ch.chapterOrder}: ${ch.briefing} ` : ''
+  return `${chBrief}Đối chiếu kỹ các tài liệu: ${relatedDocs || 'toàn bộ hồ sơ đã bóc niêm phong trên bảng ghim'}, đặc biệt chú ý mốc thời gian, vật chứng lạ và sự mâu thuẫn trong lời khai.`
+}
+
+function openDocFromInterrogation(docCode) {
+  const doc = visibleDocuments.value.find(d => d.docCode === docCode)
+  if (doc) openDocumentModal(doc)
+}
+
+function toggleEvidenceCode(docCode) {
+  const cur = confrontForm.value.supportingEvidenceCodes || []
+  confrontForm.value.supportingEvidenceCodes = cur.includes(docCode)
+    ? cur.filter(c => c !== docCode)
+    : [...cur, docCode]
+}
+
+function toggleAccompliceCode(charCode) {
+  if (!charCode || charCode === confrontForm.value.accusedCharCode) return
+  const parts = (confrontForm.value.accompliceCharCodes || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean)
+  const next = parts.includes(charCode)
+    ? parts.filter(c => c !== charCode)
+    : [...parts, charCode]
+  confrontForm.value.accompliceCharCodes = next.join(', ')
+}
+
+function accompliceList() {
+  return (confrontForm.value.accompliceCharCodes || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean)
+}
+
+function charByCode(charCode) {
+  return characters.value.find(c => c.charCode === charCode) || null
+}
+
+function playerNameByKey(pKey) {
+  return store.activeRoom?.players?.find(p => p.playerKey === pKey)?.displayName || pKey
+}
 </script>
 
 <template>
@@ -733,7 +942,7 @@ function parseOptions(optionsJson) {
 
     <!-- SCENE 1: DUTY DESK INTRO ("VÀO CA TRỰC") -->
     <section
-      v-else-if="showDutyIntro"
+      v-else-if="introStep === 'duty'"
       class="ckat-intro-screen"
       style="background-image: url('/detective-duty-desk.jpg');"
     >
@@ -742,10 +951,13 @@ function parseOptions(optionsJson) {
       <div class="ckat-intro-topbar">
         <button class="ckat-btn" @click="store.leaveRoom()">← Rời phòng</button>
         <div class="d-flex align-items-center gap-2">
-          <button class="ckat-btn" @click="soundEnabled = !soundEnabled">
-            {{ soundEnabled ? 'ÂM THANH: BẬT' : 'ÂM THANH: TẮT' }}
-          </button>
-          <button class="ckat-btn" @click="enterDutyShift">BỎ QUA →</button>
+          <div class="ckat-call-vol">
+            <button class="ckat-btn" style="padding:2px 8px;border:none;background:transparent;" @click="soundEnabled = !soundEnabled">
+              {{ soundEnabled ? 'ÂM THANH: BẬT' : 'ÂM THANH: TẮT' }}
+            </button>
+            <input v-model.number="soundVolume" type="range" min="0" max="1" step="0.05" class="ckat-call-slider">
+          </div>
+          <button class="ckat-btn" @click="enterCorkboard">BỎ QUA →</button>
         </div>
       </div>
 
@@ -760,12 +972,65 @@ function parseOptions(optionsJson) {
           <strong>{{ store.activeRoom.caseDetail.summary.title }}</strong><br>
           {{ store.activeRoom.caseDetail.summary.publicDescription }}
         </div>
-        <button class="ckat-duty-btn" @click="enterDutyShift">VÀO CA TRỰC</button>
+        <button class="ckat-duty-btn" @click="startDutyCall">VÀO CA TRỰC</button>
       </div>
 
       <div class="ckat-intro-footer d-flex justify-content-between flex-wrap gap-2">
         <span>🎧 NÊN ĐEO TAI NGHE · THẢO LUẬN CÙNG ĐỘI QUA DISCORD</span>
         <span>ĐỒNG ĐỘI TRONG PHÒNG ({{ store.activeRoom.players.length }}): {{ store.activeRoom.players.map(p => p.displayName).join(', ') }}</span>
+      </div>
+    </section>
+
+    <!-- SCENE 1B: INCOMING BRIEFING CALL ("CUỘC GỌI") -->
+    <section
+      v-else-if="introStep === 'call'"
+      class="ckat-call-screen"
+      style="background-image: url('/detective-duty-desk.jpg');"
+    >
+      <div class="ckat-call-scrim"></div>
+
+      <div class="ckat-intro-topbar">
+        <button class="ckat-btn" @click="introStep = 'duty'">← Quay lại bàn trực</button>
+        <div class="d-flex align-items-center gap-2">
+          <div class="ckat-call-vol">
+            <button class="ckat-btn" style="padding:2px 8px;border:none;background:transparent;" @click="soundEnabled = !soundEnabled; if (soundEnabled) playDeskPhoneTone()">
+              {{ soundEnabled ? 'ÂM THANH: BẬT' : 'ÂM THANH: TẮT' }}
+            </button>
+            <input v-model.number="soundVolume" type="range" min="0" max="1" step="0.05" class="ckat-call-slider">
+          </div>
+          <button class="ckat-btn" @click="enterCorkboard">BỎ QUA</button>
+        </div>
+      </div>
+
+      <div class="ckat-call-stage">
+        <div class="ckat-call-header">
+          <span class="ckat-call-pulse"></span>
+          <span>CUỘC GỌI · {{ currentClock.replace(/\s+/g, '') }} · ĐƯỜNG DÂY NỘI BỘ</span>
+          <div class="ckat-call-eq" aria-hidden="true">
+            <span></span><span></span><span></span><span></span>
+          </div>
+        </div>
+
+        <div class="ckat-call-lines">
+          <div
+            v-for="(line, idx) in callBriefingLines"
+            :key="idx"
+            class="ckat-call-line"
+            :style="{ animationDelay: `${idx * 0.14}s` }"
+          >
+            <div class="ckat-call-speaker" :class="line.role">{{ line.speaker }}</div>
+            <p class="ckat-call-text">{{ line.text }}</p>
+          </div>
+        </div>
+
+        <div class="ckat-call-actions">
+          <button class="ckat-duty-btn" @click="enterCorkboard">MỞ HỒ SƠ</button>
+        </div>
+      </div>
+
+      <div class="ckat-intro-footer d-flex justify-content-between flex-wrap gap-2">
+        <span>📞 TỪ HIỆN TRƯỜNG: THƯỢNG ÚY TRẦN MINH KHOA · HỒ SƠ {{ store.activeRoom.caseDetail.summary.caseCode }}</span>
+        <span>PHÒNG {{ store.activeRoom.roomCode }} · {{ store.activeRoom.players.length }} ĐIỀU TRA VIÊN</span>
       </div>
     </section>
 
@@ -965,11 +1230,362 @@ function parseOptions(optionsJson) {
         <div v-if="boardToast" class="ckat-board-toast">{{ boardToast }}</div>
 
         <!-- Bottom-center Main Crimson CTA -->
-        <button class="ckat-submit-cta" @click="activeDrawer = 'submit'">
+        <button class="ckat-submit-cta" @click="openSubmitOverlay">
           {{ store.activeRoom.confrontation ? 'XEM KẾT QUẢ ĐIỀU TRA' : 'GỬI KẾT QUẢ' }}
         </button>
       </div>
     </section>
+
+    <!-- FULL-BLEED CREATIVE INTERROGATION & VERDICT ROOM (GỬI KẾT QUẢ) -->
+    <div v-if="activeDrawer === 'submit'" class="ckat-interrogation-room">
+      <div class="ckat-interrogation-hud">
+        <button class="ckat-back-link" @click="activeDrawer = ''">&lt; Quay lại hồ sơ</button>
+
+        <div class="ckat-room-mode-tabs">
+          <button
+            class="ckat-room-tab"
+            :class="{ active: submitSubTab === 'questions' }"
+            @click="submitSubTab = 'questions'"
+          >
+            Nhiệm vụ chặng ({{ solvedQuestionsCount }}/{{ visibleQuestions.length }})
+          </button>
+          <button
+            class="ckat-room-tab"
+            :class="{ active: submitSubTab === 'confront' }"
+            @click="submitSubTab = 'confront'"
+          >
+            ⚖ Kết án &amp; Đối chất
+          </button>
+          <button
+            v-if="isHost && store.activeRoom.currentChapterOrder < chapters.length"
+            class="ckat-room-tab"
+            style="background:#7f1d1d;color:#fef2f2;"
+            @click="handleAdvanceChapter"
+          >
+            Mở Chặng {{ store.activeRoom.currentChapterOrder + 1 }} →
+          </button>
+        </div>
+
+        <div class="ckat-score-readout">
+          ĐIỂM HỒ SƠ<strong>{{ teamScore }}</strong>
+        </div>
+      </div>
+
+      <!-- TAB A: CHAPTER MISSIONS (INTERROGATION PROMPT) -->
+      <div v-if="submitSubTab === 'questions'" class="ckat-interrogation-center">
+        <div v-if="errMsg || store.error" class="ckat-alert error mb-3">{{ errMsg || store.error }}</div>
+
+        <div v-if="!visibleQuestions.length" class="ckat-verdict-dossier text-center">
+          <div class="ckat-prompt-eyebrow">CHẶNG HIỆN TẠI KHÔNG CÓ CÂU HỎI BỔ SUNG</div>
+          <h3 class="ckat-prompt-headline" style="font-size:28px;">SẴN SÀNG KẾT ÁN &amp; ĐỐI CHẤT CUỐI CÙNG</h3>
+          <p class="ckat-prompt-sub">Mở chặng tiếp theo hoặc chuyển sang tab Kết án để chỉ mặt thủ phạm.</p>
+          <button class="ckat-send-khoa-btn ready" @click="submitSubTab = 'confront'">SANG ĐỐI CHẤT CUỐI CÙNG →</button>
+        </div>
+
+        <template v-else-if="activeInterrogationQuestion">
+          <!-- Stepper Pills when there are multiple missions -->
+          <div v-if="visibleQuestions.length > 1" class="ckat-mission-pills">
+            <button
+              v-for="(qItem, qIdx) in visibleQuestions"
+              :key="qItem.questionCode"
+              class="ckat-mission-pill"
+              :class="{
+                active: qItem.questionCode === activeInterrogationQuestion.questionCode,
+                solved: decisionFor(qItem.questionCode)?.consensusReached
+              }"
+              @click="selectMissionQuestion(qItem)"
+            >
+              <span>NV {{ qIdx + 1 }} · {{ qItem.chapterCode }}</span>
+              <span v-if="decisionFor(qItem.questionCode)?.consensusReached">✓</span>
+              <span v-else-if="decisionFor(qItem.questionCode)">●</span>
+            </button>
+          </div>
+
+          <div class="ckat-prompt-eyebrow">
+            THƯỢNG ÚY KHOA GỬI XUỐNG · NHIỆM VỤ {{ activeInterrogationIndex + 1 }}/{{ visibleQuestions.length }} · {{ activeInterrogationQuestion.questionCode }}
+          </div>
+          <h2 class="ckat-prompt-headline">{{ activeInterrogationQuestion.prompt }}</h2>
+          <div class="ckat-prompt-sub">
+            Đối chiếu kết quả giám định, lời khai và dữ liệu hiện trường trên bảng ghim (+{{ activeInterrogationQuestion.maxPoints }} điểm đội).
+          </div>
+
+          <!-- Quick reference chips to inspect supporting documents right inside this room -->
+          <div v-if="visibleDocuments.length" class="ckat-ref-chips">
+            <button
+              v-for="doc in visibleDocuments.slice(0, 6)"
+              :key="doc.docCode"
+              class="ckat-ref-chip"
+              title="Mở xem tài liệu đối chiếu"
+              @click="openDocFromInterrogation(doc.docCode)"
+            >
+              📄 {{ doc.docCode }}: {{ doc.title }}
+            </button>
+          </div>
+
+          <!-- Tactile A/B/C/D Choice Rows -->
+          <div v-if="parseOptions(activeInterrogationQuestion.optionsJson).length" class="ckat-choice-list">
+            <button
+              v-for="(opt, idx) in parseOptions(activeInterrogationQuestion.optionsJson)"
+              :key="opt"
+              type="button"
+              class="ckat-choice-card"
+              :class="{
+                selected: (decisionInputs[activeInterrogationQuestion.questionCode] || decisionFor(activeInterrogationQuestion.questionCode)?.selectedAnswer) === opt,
+                agreed: decisionFor(activeInterrogationQuestion.questionCode)?.consensusReached && decisionFor(activeInterrogationQuestion.questionCode)?.selectedAnswer === opt
+              }"
+              @click="selectChoiceOption(activeInterrogationQuestion, opt)"
+            >
+              <span class="ckat-choice-letter">{{ optionLetter(idx) }}</span>
+              <span class="ckat-choice-text">{{ opt }}</span>
+              <span
+                v-if="decisionFor(activeInterrogationQuestion.questionCode)?.selectedAnswer === opt"
+                class="ckat-choice-team-pill"
+              >
+                {{
+                  decisionFor(activeInterrogationQuestion.questionCode).consensusReached
+                    ? '✓ ĐÃ CHỐT'
+                    : `ĐỀ XUẤT (${decisionFor(activeInterrogationQuestion.questionCode).approvedPlayerKeys.length}/${store.activeRoom.players.length})`
+                }}
+              </span>
+            </button>
+          </div>
+          <div v-else class="ckat-choice-list">
+            <input
+              v-model="decisionInputs[activeInterrogationQuestion.questionCode]"
+              class="ckat-input"
+              style="padding:14px 16px;font-size:15px;background:rgba(29,23,18,0.92);border-color:#4b3c31;"
+              placeholder="Nhập kết luận ngắn gọn để gửi Thượng úy Khoa..."
+            >
+          </div>
+
+          <!-- Consensus status box -->
+          <div v-if="decisionFor(activeInterrogationQuestion.questionCode)" class="ckat-consensus-panel">
+            <div>
+              <span style="color:#a89f94;">Đề xuất hiện tại:</span>
+              <strong class="ms-1" style="color:#fef3c7;">{{ decisionFor(activeInterrogationQuestion.questionCode).selectedAnswer }}</strong>
+              <div style="font-size:11px;color:#9ca3af;margin-top:2px;">
+                Đã đồng ý: {{ decisionFor(activeInterrogationQuestion.questionCode).approvedPlayerKeys.map(playerNameByKey).join(', ') }}
+              </div>
+            </div>
+            <div class="d-flex align-items-center gap-2">
+              <span
+                class="ckat-badge"
+                :class="decisionFor(activeInterrogationQuestion.questionCode).consensusReached ? 'emerald' : 'amber'"
+              >
+                {{ decisionFor(activeInterrogationQuestion.questionCode).consensusReached ? 'ĐÃ THỐNG NHẤT' : 'CHỜ ĐỒNG Ý ĐỘI' }}
+              </span>
+              <button
+                v-if="!decisionFor(activeInterrogationQuestion.questionCode).approvedPlayerKeys.includes(store.playerKey)"
+                type="button"
+                class="ckat-btn ckat-btn-crimson"
+                @click="proposeOrAgree(activeInterrogationQuestion, decisionFor(activeInterrogationQuestion.questionCode).selectedAnswer)"
+              >
+                ✓ Đồng ý phương án này
+              </button>
+            </div>
+          </div>
+
+          <!-- Revealed Forensic Hint Panel -->
+          <div v-if="hintExpanded && revealedHints.includes(activeInterrogationQuestion.questionCode)" class="ckat-hint-box">
+            <strong>💡 GỢI Ý NGHIỆP VỤ TỪ TỔ PHÁP Y:</strong><br>
+            {{ hintTextForQuestion(activeInterrogationQuestion) }}
+          </div>
+        </template>
+      </div>
+
+      <!-- Bottom Submit / Hint Dock for Questions Tab -->
+      <div v-if="submitSubTab === 'questions' && activeInterrogationQuestion">
+        <div class="ckat-submit-dock">
+          <button
+            type="button"
+            class="ckat-hint-trigger"
+            :class="{ revealed: revealedHints.includes(activeInterrogationQuestion.questionCode) }"
+            @click="toggleHintForActiveQ(activeInterrogationQuestion)"
+          >
+            <div>
+              <span class="ckat-hint-title">MANH MỐI</span>
+              <span class="ckat-hint-cost">
+                {{ revealedHints.includes(activeInterrogationQuestion.questionCode) ? 'Đã mở khóa' : '-100 điểm' }}
+              </span>
+            </div>
+            <span style="font-size:12px;color:#d6ccc0;">{{ revealedHints.length }}/{{ visibleQuestions.length }}</span>
+          </button>
+
+          <button
+            type="button"
+            class="ckat-send-khoa-btn"
+            :class="{
+              ready: Boolean(decisionInputs[activeInterrogationQuestion.questionCode] || decisionFor(activeInterrogationQuestion.questionCode)?.selectedAnswer)
+            }"
+            @click="submitActiveQuestion(activeInterrogationQuestion)"
+          >
+            <template v-if="decisionFor(activeInterrogationQuestion.questionCode)?.consensusReached">
+              ✓ ĐÃ CHỐT BÁO CÁO (CẬP NHẬT LẠI NẾU CẦN)
+            </template>
+            <template v-else-if="decisionFor(activeInterrogationQuestion.questionCode) && !decisionFor(activeInterrogationQuestion.questionCode).approvedPlayerKeys.includes(store.playerKey) && decisionInputs[activeInterrogationQuestion.questionCode] === decisionFor(activeInterrogationQuestion.questionCode).selectedAnswer">
+              ĐỒNG Ý &amp; CHỐT ĐÁP ÁN
+            </template>
+            <template v-else>
+              GỬI THƯỢNG ÚY KHOA
+            </template>
+          </button>
+        </div>
+        <div class="ckat-dock-footnote">
+          Cả đội cùng chọn chung một phương án để chốt báo cáo chặng. Mở manh mối sẽ trừ 100 điểm hồ sơ.
+        </div>
+      </div>
+
+      <!-- TAB B: FINAL CONFRONTATION & VERDICT DOSSIER -->
+      <div v-else class="ckat-interrogation-center" style="max-width:860px;">
+        <div v-if="errMsg || store.error" class="ckat-alert error mb-3">{{ errMsg || store.error }}</div>
+
+        <!-- Official Verdict Reveal once submitted -->
+        <div v-if="store.activeRoom.confrontation" class="ckat-verdict-dossier">
+          <div class="d-flex justify-content-between align-items-start flex-wrap gap-3 mb-3">
+            <div>
+              <div class="ckat-prompt-eyebrow" style="text-align:left;">HỒ SƠ KẾT ÁN CHÍNH THỨC · {{ store.activeRoom.caseDetail.summary.caseCode }}</div>
+              <h2 style="margin:0;font-size:clamp(24px,3.2vw,34px);font-weight:900;text-transform:uppercase;color:#f9fafb;">
+                {{ store.activeRoom.confrontation.endingTitle }}
+              </h2>
+            </div>
+            <div class="text-end">
+              <div class="ckat-verdict-stamp">{{ store.activeRoom.confrontation.outcomeTier }}</div>
+              <div style="font-family:monospace;font-size:15px;font-weight:800;color:#fde68a;margin-top:8px;">
+                ĐIỂM ĐỘI: {{ store.activeRoom.confrontation.teamScore }} / 100
+              </div>
+            </div>
+          </div>
+
+          <div
+            v-if="charByCode(store.activeRoom.confrontation.accusedCharCode)"
+            class="d-flex align-items-center gap-3 p-3 mb-3"
+            style="background:rgba(12,10,8,0.72);border:1px solid #44352b;border-radius:4px;"
+          >
+            <img
+              v-if="charByCode(store.activeRoom.confrontation.accusedCharCode).avatarUrl"
+              :src="charByCode(store.activeRoom.confrontation.accusedCharCode).avatarUrl"
+              :alt="charByCode(store.activeRoom.confrontation.accusedCharCode).name"
+              style="width:68px;height:82px;object-fit:cover;border:2px solid #dc2626;"
+            >
+            <div>
+              <div style="font-size:11px;letter-spacing:0.12em;color:#f87171;font-weight:800;">ĐỐI TƯỢNG BỊ KHỞI TỐ</div>
+              <div style="font-size:18px;font-weight:800;">
+                {{ charByCode(store.activeRoom.confrontation.accusedCharCode).name }}
+                <code class="ms-1">{{ store.activeRoom.confrontation.accusedCharCode }}</code>
+              </div>
+              <div style="font-size:12px;color:#a89f94;">
+                Người đại diện chốt kết án: {{ store.activeRoom.confrontation.submittedByName }}
+              </div>
+            </div>
+          </div>
+
+          <p style="font-size:15px;line-height:1.78;color:#efe8dc;white-space:pre-line;">
+            {{ store.activeRoom.confrontation.epilogue }}
+          </p>
+
+          <div class="mt-3 pt-3 d-flex justify-content-between align-items-center flex-wrap gap-2" style="border-top:1px solid #3f3229;font-size:12px;color:#b5a99c;">
+            <span>Vật chứng viện dẫn: <code>{{ store.activeRoom.confrontation.supportingEvidenceCodes }}</code></span>
+            <button class="ckat-btn" @click="activeDrawer = ''">Quay lại bảng ghim →</button>
+          </div>
+        </div>
+
+        <!-- Confrontation Indictment Builder Form -->
+        <form v-else @submit.prevent="commitConfrontation" class="d-flex flex-column gap-4">
+          <div>
+            <div class="ckat-prompt-eyebrow">CHỐT HỒ SƠ KHỞI TỐ · CHỈ MỘT CƠ HỘI DUY NHẤT</div>
+            <h2 class="ckat-prompt-headline" style="font-size:clamp(24px,3.6vw,38px);">CHỈ MẶT THỦ PHẠM &amp; TRÌNH BÀY BẰNG CHỨNG</h2>
+          </div>
+
+          <!-- 1. Mugshot Spotlight Selection -->
+          <div>
+            <div style="font-size:11px;letter-spacing:0.12em;text-transform:uppercase;color:#d6c8b8;margin-bottom:8px;font-weight:700;">
+              1. CHỌN THỦ PHẠM CHÍNH BỊ BUỘC TỘI *
+            </div>
+            <div class="ckat-mugshot-grid">
+              <div
+                v-for="ch in characters"
+                :key="ch.charCode"
+                class="ckat-mugshot-card"
+                :class="{ accused: confrontForm.accusedCharCode === ch.charCode }"
+                @click="confrontForm.accusedCharCode = ch.charCode"
+              >
+                <div class="ckat-mugshot-photo">
+                  <img v-if="ch.avatarUrl" :src="ch.avatarUrl" :alt="ch.name">
+                  <span v-else>{{ charInitials(ch.name) }}</span>
+                  <div v-if="confrontForm.accusedCharCode === ch.charCode" class="ckat-accused-stamp">BỊ BUỘC TỘI</div>
+                </div>
+                <div style="font-size:12px;font-weight:800;color:#f4efe6;">{{ ch.name }}</div>
+                <div style="font-size:10px;color:#a89f94;">{{ ch.charCode }} · {{ roleLabel(ch.roleType) }}</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2. Optional Accomplice quick chips -->
+          <div>
+            <div style="font-size:11px;letter-spacing:0.12em;text-transform:uppercase;color:#d6c8b8;margin-bottom:6px;font-weight:700;">
+              2. ĐỒNG PHẠM / NGƯỜI TIẾP TAY (NẾU CÓ)
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+              <button
+                v-for="ch in characters.filter(c => c.charCode !== confrontForm.accusedCharCode)"
+                :key="ch.charCode"
+                type="button"
+                class="ckat-mission-pill"
+                :class="{ active: accompliceList().includes(ch.charCode) }"
+                @click="toggleAccompliceCode(ch.charCode)"
+              >
+                {{ ch.name }} ({{ ch.charCode }})
+              </button>
+            </div>
+          </div>
+
+          <!-- 3. Evidence Document Stamp Pills -->
+          <div>
+            <div style="font-size:11px;letter-spacing:0.12em;text-transform:uppercase;color:#d6c8b8;margin-bottom:6px;font-weight:700;">
+              3. ĐÍNH KÈM VẬT CHỨNG &amp; BIÊN BẢN CHỨNG MINH * ({{ confrontForm.supportingEvidenceCodes.length }} đã chọn)
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+              <button
+                v-for="d in store.activeRoom.documents"
+                :key="d.docCode"
+                type="button"
+                class="ckat-mission-pill"
+                :class="{ active: confrontForm.supportingEvidenceCodes.includes(d.docCode) }"
+                @click="toggleEvidenceCode(d.docCode)"
+              >
+                <span>{{ confrontForm.supportingEvidenceCodes.includes(d.docCode) ? '☑' : '☐' }} {{ d.docCode }}: {{ d.title }}</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 4. Team Indictment Narrative -->
+          <div>
+            <div style="font-size:11px;letter-spacing:0.12em;text-transform:uppercase;color:#d6c8b8;margin-bottom:6px;font-weight:700;">
+              4. LẬP LUẬN KẾT ÁN GỬI THƯỢNG ÚY KHOA *
+            </div>
+            <textarea
+              v-model="confrontForm.reasoningSummary"
+              rows="3"
+              class="ckat-textarea"
+              required
+              style="background:rgba(24,19,15,0.92);border-color:#4b3c31;color:#f3ede2;"
+              placeholder="Trình bày động cơ, phương thức gây án, mâu thuẫn trong lời khai và chuỗi bằng chứng..."
+            ></textarea>
+          </div>
+
+          <div class="text-center">
+            <button
+              type="submit"
+              class="ckat-send-khoa-btn ready"
+              style="min-width:300px;"
+              :disabled="!confrontForm.accusedCharCode"
+            >
+              ⚖ KÝ LỆNH ĐỐI CHẤT &amp; MỞ KẾT THÚC VỤ ÁN
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
 
     <!-- MODAL: OFFICIAL DOCUMENT PAPER & HIGHLIGHTS -->
     <div v-if="activeDocObject" class="ckat-modal-backdrop" @click.self="openedDocCode = null">
@@ -1135,121 +1751,6 @@ function parseOptions(optionsJson) {
       </div>
     </div>
 
-    <!-- MODAL: SUBMIT RESULTS (TEAM QUESTIONS + CONFRONTATION) -->
-    <div v-if="activeDrawer === 'submit'" class="ckat-modal-backdrop" @click.self="activeDrawer = ''">
-      <div class="ckat-modal-card">
-        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-          <div class="d-flex gap-2">
-            <button class="ckat-btn" :class="{ 'ckat-btn-crimson': submitSubTab === 'questions' }" @click="submitSubTab = 'questions'">
-              📋 Nhiệm vụ chặng ({{ visibleQuestions.length }})
-            </button>
-            <button class="ckat-btn" :class="{ 'ckat-btn-crimson': submitSubTab === 'confront' }" @click="submitSubTab = 'confront'">
-              ⚖ Kết án & Đối chất cuối cùng
-            </button>
-          </div>
-          <button class="ckat-btn" @click="activeDrawer = ''">✕ Đóng</button>
-        </div>
-
-        <div v-if="submitSubTab === 'questions'" class="d-flex flex-column gap-3">
-          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
-            <small style="color:var(--ckat-muted);">Cả đội cùng đề xuất và bấm Đồng ý để chốt đáp án từng nhiệm vụ.</small>
-            <button
-              v-if="isHost && store.activeRoom.currentChapterOrder < chapters.length"
-              class="ckat-btn ckat-btn-crimson"
-              @click="handleAdvanceChapter"
-            >
-              Mở Chặng {{ store.activeRoom.currentChapterOrder + 1 }} →
-            </button>
-          </div>
-
-          <div v-for="q in visibleQuestions" :key="q.questionCode" class="ckat-card">
-            <div class="d-flex justify-content-between mb-1">
-              <code>{{ q.questionCode }} ({{ q.chapterCode }})</code>
-              <span class="ckat-badge">{{ q.maxPoints }} điểm đội</span>
-            </div>
-            <p class="mb-2"><b>{{ q.prompt }}</b></p>
-
-            <div class="d-flex gap-2 flex-wrap mb-2">
-              <select v-if="parseOptions(q.optionsJson).length" v-model="decisionInputs[q.questionCode]" class="ckat-select" style="max-width:280px;">
-                <option value="">-- Chọn phương án --</option>
-                <option v-for="opt in parseOptions(q.optionsJson)" :key="opt" :value="opt">{{ opt }}</option>
-              </select>
-              <input v-else v-model="decisionInputs[q.questionCode]" class="ckat-input" style="max-width:280px;" placeholder="Nhập phương án...">
-              <button class="ckat-btn" @click="proposeOrAgree(q)">Đề xuất</button>
-            </div>
-
-            <div v-if="decisionFor(q.questionCode)" class="d-flex justify-content-between align-items-center flex-wrap gap-2 p-2" style="font-size:12px;background:#0e1016;border-radius:6px;">
-              <span>
-                Đề xuất: <b>{{ decisionFor(q.questionCode).selectedAnswer }}</b>
-                ({{ decisionFor(q.questionCode).approvedPlayerKeys.length }} đồng ý)
-              </span>
-              <div class="d-flex align-items-center gap-2">
-                <span class="ckat-badge" :class="decisionFor(q.questionCode).consensusReached ? 'emerald' : 'amber'">
-                  {{ decisionFor(q.questionCode).consensusReached ? 'ĐÃ THỐNG NHẤT' : 'CHỜ ĐỒNG Ý' }}
-                </span>
-                <button
-                  v-if="!decisionFor(q.questionCode).approvedPlayerKeys.includes(store.playerKey)"
-                  class="ckat-btn ckat-btn-crimson"
-                  @click="proposeOrAgree(q, decisionFor(q.questionCode).selectedAnswer)"
-                >
-                  Đồng ý
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div v-else>
-          <div v-if="store.activeRoom.confrontation" class="ckat-card">
-            <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
-              <h4 class="m-0">{{ store.activeRoom.confrontation.endingTitle }}</h4>
-              <span class="ckat-badge crimson" style="font-size:14px;">
-                {{ store.activeRoom.confrontation.outcomeTier }} · Điểm đội: {{ store.activeRoom.confrontation.teamScore }}/100
-              </span>
-            </div>
-            <p style="line-height:1.7;">{{ store.activeRoom.confrontation.epilogue }}</p>
-            <div style="font-size:12px;color:var(--ckat-muted);">
-              Buộc tội: <code>{{ store.activeRoom.confrontation.accusedCharCode }}</code> ·
-              Chứng cứ trình bày: <code>{{ store.activeRoom.confrontation.supportingEvidenceCodes }}</code> ·
-              Người nộp thay đội: {{ store.activeRoom.confrontation.submittedByName }}
-            </div>
-          </div>
-
-          <form v-else @submit.prevent="commitConfrontation" class="row g-3">
-            <div class="col-12 col-md-6">
-              <label class="d-block mb-1" style="font-size:12px;color:var(--ckat-muted);">Nghi phạm bị buộc tội *</label>
-              <select v-model="confrontForm.accusedCharCode" class="ckat-select" required>
-                <option value="">-- Chọn thủ phạm / chủ mưu --</option>
-                <option v-for="ch in characters" :key="ch.charCode" :value="ch.charCode">
-                  {{ ch.charCode }} — {{ ch.name }} ({{ roleLabel(ch.roleType) }})
-                </option>
-              </select>
-            </div>
-            <div class="col-12 col-md-6">
-              <label class="d-block mb-1" style="font-size:12px;color:var(--ckat-muted);">Đồng phạm (nếu có, mã nhân vật)</label>
-              <input v-model="confrontForm.accompliceCharCodes" class="ckat-input" placeholder="CHAR-03">
-            </div>
-            <div class="col-12">
-              <label class="d-block mb-1" style="font-size:12px;color:var(--ckat-muted);">Chọn tài liệu chứng minh hỗ trợ buộc tội *</label>
-              <div class="d-flex flex-wrap gap-2">
-                <label v-for="d in store.activeRoom.documents" :key="d.docCode" class="ckat-badge" style="cursor:pointer;">
-                  <input type="checkbox" :value="d.docCode" v-model="confrontForm.supportingEvidenceCodes" class="me-1">
-                  {{ d.docCode }}: {{ d.title }}
-                </label>
-              </div>
-            </div>
-            <div class="col-12">
-              <label class="d-block mb-1" style="font-size:12px;color:var(--ckat-muted);">Lập luận tổng hợp của đội *</label>
-              <textarea v-model="confrontForm.reasoningSummary" rows="3" class="ckat-textarea" required placeholder="Trình bày chuỗi suy luận, mâu thuẫn đã phát hiện và động cơ..."></textarea>
-            </div>
-            <div class="col-12 text-end">
-              <button type="submit" class="ckat-btn ckat-btn-crimson">⚖ Chốt đối chất & Xem Ending</button>
-            </div>
-          </form>
-        </div>
-      </div>
-    </div>
-
     <!-- MODAL: TIMELINE & HYPOTHESES -->
     <div v-if="activeDrawer === 'boardInfo'" class="ckat-modal-backdrop" @click.self="activeDrawer = ''">
       <div class="ckat-modal-card">
@@ -1323,7 +1824,8 @@ function parseOptions(optionsJson) {
         </div>
         <div class="d-flex flex-column gap-2">
           <button class="ckat-btn" @click="tidyBoardLayout(); activeDrawer = ''">↺ Xếp gọn lại bảng ghim</button>
-          <button class="ckat-btn" @click="showDutyIntro = true; activeDrawer = ''">👁 Xem lại màn hình Vào ca trực</button>
+          <button class="ckat-btn" @click="introStep = 'duty'; activeDrawer = ''">👁 Xem lại màn hình Vào ca trực</button>
+          <button class="ckat-btn" @click="startDutyCall(); activeDrawer = ''">📞 Nghe lại cuộc gọi báo án</button>
           <button class="ckat-btn ckat-btn-crimson" @click="activeDrawer = ''; store.leaveRoom()">← Rời phòng về sảnh</button>
         </div>
       </div>
