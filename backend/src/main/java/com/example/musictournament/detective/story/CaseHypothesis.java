@@ -1,8 +1,6 @@
 package com.example.musictournament.detective.story;
 
 import jakarta.persistence.*;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 import java.time.Instant;
 
 @Entity
@@ -27,8 +25,7 @@ public class CaseHypothesis {
     @Column(nullable = false, length = 180)
     private String title;
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
-    @Column(nullable = false)
+        @Column(nullable = false, columnDefinition = "TEXT")
     private String description;
 
     @Column(length = 40)

@@ -1,8 +1,6 @@
 package com.example.musictournament.detective.evidence;
 
 import jakarta.persistence.*;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 import java.time.Instant;
 
 @Entity
@@ -44,8 +42,7 @@ public class CaseEvidence {
     @Column(nullable = false, length = 40)
     private EvidencePurpose purpose = EvidencePurpose.PROVIDE_INFO;
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
-    @Column(nullable = false)
+        @Column(nullable = false, columnDefinition = "TEXT")
     private String summary;
 
     @Column(nullable = false)

@@ -1,8 +1,6 @@
 package com.example.musictournament.detective.gameplay;
 
 import jakarta.persistence.*;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 import java.time.Instant;
 
 @Entity
@@ -41,7 +39,7 @@ public class CaseChallenge {
     @Column(nullable = false, length = 40)
     private ChallengeType challengeType = ChallengeType.CONTRADICTION_HUNT;
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
+    @Column(columnDefinition = "TEXT")
     private String configJson;
 
     @Column(nullable = false)

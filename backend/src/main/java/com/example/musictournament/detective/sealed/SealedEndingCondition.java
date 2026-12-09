@@ -1,8 +1,6 @@
 package com.example.musictournament.detective.sealed;
 
 import jakarta.persistence.*;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 import java.time.Instant;
 
 @Entity
@@ -24,8 +22,7 @@ public class SealedEndingCondition {
     @Column(nullable = false, length = 60)
     private String endingCode;
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
-    @Column(nullable = false)
+        @Column(nullable = false, columnDefinition = "TEXT")
     private String encryptedRuleAndEpilogue;
 
     @Column(nullable = false, length = 64)

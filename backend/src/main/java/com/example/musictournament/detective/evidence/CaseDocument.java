@@ -1,8 +1,6 @@
 package com.example.musictournament.detective.evidence;
 
 import jakarta.persistence.*;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 import java.time.Instant;
 
 @Entity
@@ -43,14 +41,13 @@ public class CaseDocument {
     @Column(nullable = false, length = 200)
     private String title;
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
-    @Column(nullable = false)
+        @Column(nullable = false, columnDefinition = "TEXT")
     private String contentBody;
 
     @Column(length = 40)
     private String authorCharCode;
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
+    @Column(columnDefinition = "TEXT")
     private String metadataJson;
 
     @Column(length = 500)

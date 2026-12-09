@@ -1,8 +1,6 @@
 package com.example.musictournament.detective.gameplay;
 
 import jakarta.persistence.*;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "case_ending_conditions", indexes = {
@@ -32,7 +30,7 @@ public class CaseEndingCondition {
     @Column(nullable = false, length = 300)
     private String publicRuleDescription;
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
+    @Column(columnDefinition = "TEXT")
     private String ruleExpressionJson;
 
     public CaseEndingCondition() {}

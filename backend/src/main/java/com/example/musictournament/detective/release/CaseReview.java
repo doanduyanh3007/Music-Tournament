@@ -1,8 +1,6 @@
 package com.example.musictournament.detective.release;
 
 import jakarta.persistence.*;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 import java.time.Instant;
 
 @Entity
@@ -34,7 +32,7 @@ public class CaseReview {
     @Column(nullable = false, length = 30)
     private ReviewDecision decision;
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
+    @Column(columnDefinition = "TEXT")
     private String comment;
 
     @Column(nullable = false)

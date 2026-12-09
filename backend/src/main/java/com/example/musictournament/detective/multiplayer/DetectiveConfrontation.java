@@ -1,8 +1,6 @@
 package com.example.musictournament.detective.multiplayer;
 
 import jakarta.persistence.*;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 import java.time.Instant;
 
 @Entity
@@ -24,12 +22,10 @@ public class DetectiveConfrontation {
     @Column(length = 200)
     private String accompliceCharCodes;
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
-    @Column(nullable = false)
+        @Column(nullable = false, columnDefinition = "TEXT")
     private String supportingEvidenceCodes;
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
-    @Column(nullable = false)
+        @Column(nullable = false, columnDefinition = "TEXT")
     private String reasoningSummary;
 
     @Column(nullable = false, length = 80)

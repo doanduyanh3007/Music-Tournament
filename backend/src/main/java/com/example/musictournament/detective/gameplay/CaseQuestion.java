@@ -1,8 +1,6 @@
 package com.example.musictournament.detective.gameplay;
 
 import jakarta.persistence.*;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 import java.time.Instant;
 
 @Entity
@@ -34,15 +32,14 @@ public class CaseQuestion {
     @Column(nullable = false, length = 40)
     private String questionCode;
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
-    @Column(nullable = false)
+        @Column(nullable = false, columnDefinition = "TEXT")
     private String prompt;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 30)
     private QuestionType questionType = QuestionType.MULTI_CHOICE;
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
+    @Column(columnDefinition = "TEXT")
     private String optionsJson;
 
     @Column(nullable = false)

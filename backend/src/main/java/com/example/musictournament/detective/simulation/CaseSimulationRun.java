@@ -1,8 +1,6 @@
 package com.example.musictournament.detective.simulation;
 
 import jakarta.persistence.*;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 import java.time.Instant;
 
 @Entity
@@ -42,12 +40,10 @@ public class CaseSimulationRun {
     @Column(length = 40)
     private String endingReachedCode;
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
-    @Column(nullable = false)
+        @Column(nullable = false, columnDefinition = "TEXT")
     private String missedEvidenceJson;
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
-    @Column(nullable = false)
+        @Column(nullable = false, columnDefinition = "TEXT")
     private String findingsJson;
 
     @Column(nullable = false)

@@ -1,8 +1,6 @@
 package com.example.musictournament.detective.validation;
 
 import jakarta.persistence.*;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 import java.time.Instant;
 
 @Entity
@@ -33,8 +31,7 @@ public class CaseValidationAgent {
     @Column(nullable = false, length = 20)
     private String verdict = "PASS";
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
-    @Column(nullable = false)
+        @Column(nullable = false, columnDefinition = "TEXT")
     private String reportJson;
 
     @Column(nullable = false)

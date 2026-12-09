@@ -1,8 +1,6 @@
 package com.example.musictournament.detective.cases;
 
 import jakarta.persistence.*;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 import java.time.Instant;
 
 @Entity
@@ -35,13 +33,13 @@ public class CaseGenerationJob {
     @Column(nullable = false)
     private int maxRetries = 3;
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
+    @Column(columnDefinition = "TEXT")
     private String inputPayloadJson;
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
+    @Column(columnDefinition = "TEXT")
     private String outputPayloadJson;
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
+    @Column(columnDefinition = "TEXT")
     private String errorMessage;
 
     @Column(nullable = false)

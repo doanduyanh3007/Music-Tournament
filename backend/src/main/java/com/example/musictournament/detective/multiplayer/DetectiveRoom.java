@@ -1,8 +1,6 @@
 package com.example.musictournament.detective.multiplayer;
 
 import jakarta.persistence.*;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 import java.time.Instant;
 
 @Entity
@@ -55,7 +53,7 @@ public class DetectiveRoom {
     @Column(length = 180)
     private String resolvedEndingTitle;
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
+    @Column(columnDefinition = "TEXT")
     private String resolvedEpilogue;
 
     @Column(nullable = false)

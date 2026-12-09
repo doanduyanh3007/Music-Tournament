@@ -1,8 +1,6 @@
 package com.example.musictournament.detective.research;
 
 import jakarta.persistence.*;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 import java.time.Instant;
 
 @Entity
@@ -36,8 +34,7 @@ public class CaseSource {
     @Column(length = 120)
     private String licenseNote;
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
-    @Column(nullable = false)
+        @Column(nullable = false, columnDefinition = "TEXT")
     private String usedInformationSummary;
 
     @Column(nullable = false)

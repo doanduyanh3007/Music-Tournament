@@ -1,8 +1,6 @@
 package com.example.musictournament.detective.gameplay;
 
 import jakarta.persistence.*;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 import java.time.Instant;
 
 @Entity
@@ -30,11 +28,10 @@ public class CaseChapter {
     @Column(nullable = false, length = 180)
     private String title;
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
-    @Column(nullable = false)
+        @Column(nullable = false, columnDefinition = "TEXT")
     private String briefing;
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
+    @Column(columnDefinition = "TEXT")
     private String unlockConditionJson;
 
     @Column(nullable = false)

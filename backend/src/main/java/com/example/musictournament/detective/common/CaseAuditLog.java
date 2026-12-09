@@ -1,8 +1,6 @@
 package com.example.musictournament.detective.common;
 
 import jakarta.persistence.*;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 import java.time.Instant;
 
 @Entity
@@ -32,7 +30,7 @@ public class CaseAuditLog {
     @Column(nullable = false, length = 120)
     private String targetResource;
 
-    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
+    @Column(columnDefinition = "TEXT")
     private String detailJson;
 
     @Column(nullable = false)
