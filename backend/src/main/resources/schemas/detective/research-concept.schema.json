@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["premise", "setting", "recommendedContentType", "investigativeHooks", "historicalDisclaimer"],
+  "properties": {
+    "premise": { "type": "string", "minLength": 10 },
+    "setting": { "type": "string", "minLength": 5 },
+    "recommendedContentType": { "type": "string", "enum": ["ORIGINAL_MYSTERY", "HISTORICAL_INSPIRATION"] },
+    "investigativeHooks": {
+      "type": "array",
+      "minItems": 2,
+      "items": { "type": "string", "minLength": 5 }
+    },
+    "historicalDisclaimer": { "type": "string" }
+  }
+}

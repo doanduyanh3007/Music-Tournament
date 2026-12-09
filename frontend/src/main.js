@@ -1,5 +1,11 @@
 import { createApp } from 'vue'
+import { createPinia } from 'pinia'
+import 'bootstrap/dist/css/bootstrap-grid.min.css'
+import 'bootstrap/dist/css/bootstrap-utilities.min.css'
 import App from './App.vue'
 import './style.css'
 import './experience.css'
-createApp(App).mount('#app')
+
+const app = createApp(App)
+app.use(createPinia())
+app.mount('#app')

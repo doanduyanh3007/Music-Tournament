@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["trueScenario", "culpritCharCode", "trueMotives", "hypotheses"],
+  "properties": {
+    "trueScenario": { "type": "string", "minLength": 20 },
+    "culpritCharCode": { "type": "string", "minLength": 2 },
+    "accompliceCharCodes": { "type": "array", "items": { "type": "string" } },
+    "trueMotives": { "type": "string", "minLength": 10 },
+    "hiddenFacts": { "type": "array", "items": { "type": "string" } },
+    "hypotheses": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "required": ["hypothesisCode", "title", "description", "competingHypothesis"],
+        "properties": {
+          "hypothesisCode": { "type": "string", "minLength": 2 },
+          "title": { "type": "string", "minLength": 5 },
+          "description": { "type": "string", "minLength": 10 },
+          "suspectCharCode": { "type": ["string", "null"] },
+          "competingHypothesis": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

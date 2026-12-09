@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["documents", "evidence", "relations", "sealedEvidenceAnswers"],
+  "properties": {
+    "documents": {
+      "type": "array",
+      "minItems": 3,
+      "items": {
+        "type": "object",
+        "required": ["docCode", "docType", "title", "contentBody"],
+        "properties": {
+          "docCode": { "type": "string", "minLength": 2 },
+          "docType": {
+            "type": "string",
+            "enum": ["WITNESS_STATEMENT", "SUSPECT_STATEMENT", "AUTOPSY_REPORT", "FORENSIC_REPORT", "CAMERA_LOG", "MESSAGE_LOG", "FINANCIAL_RECORD", "SCHEDULE_LOG", "OTHER"]
+          },
+          "title": { "type": "string", "minLength": 3 },
+          "contentBody": { "type": "string", "minLength": 15 },
+          "authorCharCode": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "minItems": 3,
+      "items": {
+        "type": "object",
+        "required": ["evidenceCode", "docCode", "title", "purpose", "summary", "redHerring"],
+        "properties": {
+          "evidenceCode": { "type": "string", "minLength": 2 },
+          "docCode": { "type": "string", "minLength": 2 },
+          "title": { "type": "string", "minLength": 3 },
+          "purpose": {
+            "type": "string",
+            "enum": ["PROVIDE_INFO", "CONFIRM_TESTIMONY", "CREATE_CONTRADICTION", "ELIMINATE_SUSPECT", "SUPPORT_HYPOTHESIS", "REFUTE_HYPOTHESIS", "OPEN_NEW_LEAD"]
+          },
+          "summary": { "type": "string", "minLength": 5 },
+          "redHerring": { "type": "boolean" }
+        }
+      }
+    },
+    "relations": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "required": ["sourceNodeType", "sourceNodeCode", "targetNodeType", "targetNodeCode", "relationType", "rationale", "proofDocCode"],
+        "properties": {
+          "sourceNodeType": { "type": "string", "enum": ["EVIDENCE", "CHARACTER", "EVENT", "HYPOTHESIS", "DOCUMENT", "ENDING"] },
+          "sourceNodeCode": { "type": "string", "minLength": 2 },
+          "targetNodeType": { "type": "string", "enum": ["EVIDENCE", "CHARACTER", "EVENT", "HYPOTHESIS", "DOCUMENT", "ENDING"] },
+          "targetNodeCode": { "type": "string", "minLength": 2 },
+          "relationType": { "type": "string", "enum": ["SUPPORTS", "CONTRADICTS", "REFUTES", "DEPENDS_ON", "CONNECTS_TO"] },
+          "rationale": { "type": "string", "minLength": 5 },
+          "proofDocCode": { "type": "string", "minLength": 2 }
+        }
+      }
+    },
+    "sealedEvidenceAnswers": { "type": "object" }
+  }
+}

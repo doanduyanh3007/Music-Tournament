@@ -1,0 +1,315 @@
+/* Dark Detective Case Studio Theme (scoped under .ckat-studio) */
+.ckat-studio {
+  --ckat-bg: #0b0c10;
+  --ckat-surface: #13151c;
+  --ckat-surface-2: #1a1d26;
+  --ckat-border: #282c3a;
+  --ckat-text: #e6e8ef;
+  --ckat-muted: #939bb0;
+  --ckat-crimson: #991b1b;
+  --ckat-crimson-bright: #dc2626;
+  --ckat-crimson-soft: rgba(185, 28, 28, 0.16);
+  --ckat-amber: #d97706;
+  --ckat-emerald: #059669;
+
+  background: var(--ckat-bg);
+  color: var(--ckat-text);
+  border: 1px solid var(--ckat-border);
+  border-radius: 10px;
+  min-height: 760px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-size: 14px;
+}
+
+.ckat-studio * {
+  box-sizing: border-box;
+}
+
+.ckat-header {
+  background: #08090c;
+  border-bottom: 1px solid var(--ckat-border);
+  padding: 14px 20px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ckat-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ckat-crest {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #7f1d1d, #1f2430);
+  border: 1px solid #b91c1c;
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  color: #fecaca;
+  letter-spacing: 0.05em;
+}
+
+.ckat-brand h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #f3f4f6;
+}
+
+.ckat-brand small {
+  color: var(--ckat-muted);
+  font-size: 12px;
+}
+
+.ckat-body {
+  display: grid;
+  grid-template-columns: 230px 1fr;
+  flex: 1;
+  min-height: 680px;
+}
+
+.ckat-sidebar {
+  background: #0f1117;
+  border-right: 1px solid var(--ckat-border);
+  padding: 14px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ckat-nav-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 9px 12px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ckat-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.ckat-nav-btn:hover {
+  background: var(--ckat-surface-2);
+  color: var(--ckat-text);
+}
+
+.ckat-nav-btn.active {
+  background: var(--ckat-crimson-soft);
+  border-color: rgba(220, 38, 38, 0.45);
+  color: #fecaca;
+  font-weight: 600;
+}
+
+.ckat-phase-tag {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #1f2430;
+  color: var(--ckat-muted);
+}
+
+.ckat-main {
+  padding: 20px;
+  overflow-x: auto;
+  background: var(--ckat-bg);
+}
+
+.ckat-card {
+  background: var(--ckat-surface);
+  border: 1px solid var(--ckat-border);
+  border-radius: 8px;
+  padding: 16px;
+}
+
+.ckat-stat-card {
+  background: var(--ckat-surface);
+  border: 1px solid var(--ckat-border);
+  border-left: 3px solid var(--ckat-crimson-bright);
+  border-radius: 8px;
+  padding: 14px 16px;
+  height: 100%;
+}
+
+.ckat-stat-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ckat-muted);
+}
+
+.ckat-stat-value {
+  font-size: 26px;
+  font-weight: 700;
+  color: #f9fafb;
+  margin-top: 4px;
+}
+
+.ckat-btn {
+  border-radius: 6px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  border: 1px solid var(--ckat-border);
+  background: var(--ckat-surface-2);
+  color: var(--ckat-text);
+  cursor: pointer;
+}
+
+.ckat-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ckat-btn-crimson {
+  background: var(--ckat-crimson);
+  border-color: var(--ckat-crimson-bright);
+  color: #fff;
+}
+
+.ckat-btn-crimson:hover:not(:disabled) {
+  background: #b91c1c;
+}
+
+.ckat-input,
+.ckat-select,
+.ckat-textarea {
+  width: 100%;
+  background: #0d0f14;
+  border: 1px solid var(--ckat-border);
+  color: var(--ckat-text);
+  border-radius: 6px;
+  padding: 8px 11px;
+  font-size: 13px;
+}
+
+.ckat-input:focus,
+.ckat-select:focus,
+.ckat-textarea:focus {
+  outline: none;
+  border-color: var(--ckat-crimson-bright);
+}
+
+.ckat-table-wrap {
+  overflow-x: auto;
+}
+
+.ckat-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.ckat-table th,
+.ckat-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--ckat-border);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.ckat-table th {
+  color: var(--ckat-muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  background: #0f1117;
+}
+
+.ckat-table tr:hover td {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.ckat-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--ckat-border);
+  background: var(--ckat-surface-2);
+  color: var(--ckat-text);
+}
+
+.ckat-badge.crimson {
+  background: var(--ckat-crimson-soft);
+  border-color: rgba(220, 38, 38, 0.45);
+  color: #fca5a5;
+}
+
+.ckat-badge.emerald {
+  background: rgba(5, 150, 105, 0.16);
+  border-color: rgba(16, 185, 129, 0.4);
+  color: #6ee7b7;
+}
+
+.ckat-badge.amber {
+  background: rgba(217, 119, 6, 0.16);
+  border-color: rgba(245, 158, 11, 0.4);
+  color: #fcd34d;
+}
+
+.ckat-progress-track {
+  height: 10px;
+  background: #0b0c10;
+  border: 1px solid var(--ckat-border);
+  border-radius: 999px;
+  overflow: hidden;
+  display: flex;
+}
+
+.ckat-alert {
+  padding: 10px 14px;
+  border-radius: 6px;
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+
+.ckat-alert.error {
+  background: rgba(185, 28, 28, 0.18);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fecaca;
+}
+
+.ckat-alert.info {
+  background: rgba(59, 130, 246, 0.12);
+  border: 1px solid rgba(96, 165, 250, 0.35);
+  color: #bfdbfe;
+}
+
+.ckat-empty {
+  text-align: center;
+  padding: 36px 16px;
+  color: var(--ckat-muted);
+  border: 1px dashed var(--ckat-border);
+  border-radius: 8px;
+}
+
+@media (max-width: 900px) {
+  .ckat-body {
+    grid-template-columns: 1fr;
+  }
+  .ckat-sidebar {
+    flex-direction: row;
+    overflow-x: auto;
+    border-right: none;
+    border-bottom: 1px solid var(--ckat-border);
+  }
+  .ckat-nav-btn {
+    width: auto;
+    white-space: nowrap;
+  }
+}

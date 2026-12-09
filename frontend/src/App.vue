@@ -7,6 +7,8 @@ import VoteSelection from './VoteSelection.vue'
 import ArenaMatchCard from './ArenaMatchCard.vue'
 import MusicManager from './MusicManager.vue'
 import MusicQuizArena from './MusicQuizArena.vue'
+import DetectiveStudioShell from './detective/DetectiveStudioShell.vue'
+import DetectivePlayerPortal from './detective/DetectivePlayerPortal.vue'
 import { globalVolume, isMuted, setGlobalVolume, toggleGlobalMute, playTestChime } from './soundManager.js'
 import { selectedVoteSong, isVotingOpen, canChangeVote } from './voteState.js'
 import { getChampionship, createCoronationTracker } from './championship.js'
@@ -1619,7 +1621,7 @@ onUnmounted(() => {
         </div>
 
       </div>
-      <button v-for="item in [{id:'home',icon:'⌂',label:'Tổng quan & Tạo giải'},{id:'quiz',icon:'🎮',label:'ミュージック・クイズ'},{id:'songs',icon:'♫',label:'Danh sách bài hát'},{id:'rounds',icon:'♧',label:'Vòng đấu'},{id:'leaderboard',icon:'🏆',label:'Bảng xếp hạng'},{id:'players',icon:'♟',label:'BXH người chơi'},{id:'music-manager',icon:'🎧',label:'Kho nhạc & Playlist'},{id:'results',icon:'▥',label:'Kết quả'},{id:'settings',icon:'⚙',label:'Quản trị'}]"
+      <button v-for="item in [{id:'home',icon:'⌂',label:'Tổng quan & Tạo giải'},{id:'quiz',icon:'🎮',label:'ミュージック・クイズ'},{id:'songs',icon:'♫',label:'Danh sách bài hát'},{id:'rounds',icon:'♧',label:'Vòng đấu'},{id:'leaderboard',icon:'🏆',label:'Bảng xếp hạng'},{id:'players',icon:'♟',label:'BXH người chơi'},{id:'music-manager',icon:'🎧',label:'Kho nhạc & Playlist'},{id:'results',icon:'▥',label:'Kết quả'},{id:'detective-play',icon:'🕵',label:'CkaT Detective'},{id:'detective-studio',icon:'🗂',label:'Case Studio'},{id:'settings',icon:'⚙',label:'Quản trị'}]"
         :key="item.id" class="nav-item" :class="{active:page===item.id}" @click="page=item.id" :title="item.label">
         <span>{{ item.icon }}</span><span class="nav-label">{{ item.label }}</span>
       </button>
@@ -1629,8 +1631,8 @@ onUnmounted(() => {
     <main class="main">
       <div class="page-heading">
         <div>
-          <p class="eyebrow">MUSIC TOURNAMENT ENGINE / PRO BRACKETS</p>
-          <h2>{{ page==='home'?'Tạo & Quản lý giải đấu':page==='quiz'?'ミュージック・クイズ':page==='songs'?'Danh sách bài hát':page==='rounds'?'Sơ đồ vòng đấu':page==='leaderboard'?'Bảng xếp hạng & Hiệu số vote':page==='music-manager'?'Kho nhạc & Đồng bộ Playlist':page==='results'?'Kết quả giải đấu':page==='players'?'Bảng xếp hạng người chơi':'Quản trị giải đấu' }}</h2>
+          <p class="eyebrow">{{ page.startsWith('detective') ? 'CKAT DETECTIVE / CASE STUDIO & CO-OP MYSTERY' : 'MUSIC TOURNAMENT ENGINE / PRO BRACKETS' }}</p>
+          <h2>{{ page==='home'?'Tạo & Quản lý giải đấu':page==='quiz'?'ミュージック・クイズ':page==='songs'?'Danh sách bài hát':page==='rounds'?'Sơ đồ vòng đấu':page==='leaderboard'?'Bảng xếp hạng & Hiệu số vote':page==='music-manager'?'Kho nhạc & Đồng bộ Playlist':page==='results'?'Kết quả giải đấu':page==='players'?'Bảng xếp hạng người chơi':page==='detective-play'?'CkaT Detective — Hồ sơ điều tra':page==='detective-studio'?'CkaT Detective — Case Studio':'Quản trị giải đấu' }}</h2>
           <p class="muted">Tùy biến nhánh đấu, tải danh sách tốc độ cao và mở/đóng từng vòng bình chọn linh hoạt.</p>
         </div>
         <div class="heading-badges">
@@ -2620,6 +2622,16 @@ onUnmounted(() => {
           </div>
           <div v-if="resultMatches.length" class="results-pagination"><span>{{ (resultPage-1)*resultPageSize+1 }}–{{ Math.min(resultPage*resultPageSize,resultMatches.length) }} / {{ resultMatches.length }} trận · Trang {{ resultPage }} / {{ resultPages }}</span><button class="btn soft" :disabled="resultPage<=1" @click="resultPage--">‹ Trước</button><button class="btn soft" :disabled="resultPage>=resultPages" @click="resultPage++">Sau ›</button></div>
         </template>
+      </section>
+
+      <!-- PAGE: CKAT DETECTIVE PLAYER PORTAL -->
+      <section v-else-if="page==='detective-play'" class="panel p-0" style="border:none;background:transparent;">
+        <DetectivePlayerPortal />
+      </section>
+
+      <!-- PAGE: CKAT DETECTIVE CASE STUDIO -->
+      <section v-else-if="page==='detective-studio'" class="panel p-0" style="border:none;background:transparent;">
+        <DetectiveStudioShell />
       </section>
 
       <!-- PAGE: SETTINGS -->

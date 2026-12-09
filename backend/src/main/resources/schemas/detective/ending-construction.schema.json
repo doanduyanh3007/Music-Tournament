@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["endings"],
+  "properties": {
+    "endings": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "required": ["endingCode", "title", "endingTier", "publicSummary", "conditionType", "publicRuleDescription", "sealedRuleAndEpilogue"],
+        "properties": {
+          "endingCode": { "type": "string", "minLength": 2 },
+          "title": { "type": "string", "minLength": 3 },
+          "endingTier": { "type": "string", "enum": ["TRUE_SOLVE", "PARTIAL_SOLVE", "WRONG_ACCUSED", "COLD_CASE"] },
+          "publicSummary": { "type": "string", "minLength": 5 },
+          "conditionType": { "type": "string", "minLength": 2 },
+          "publicRuleDescription": { "type": "string", "minLength": 5 },
+          "sealedRuleAndEpilogue": { "type": "object" }
+        }
+      }
+    }
+  }
+}
