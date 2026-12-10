@@ -174,6 +174,10 @@ export const CASE_AUDIO_PROFILES = {
   'CKAT-SA-01': {
     label: 'Khu tập thể Thanh Hà — Đêm mưa to',
     layers: ['rain', 'wind', 'ac', 'crime_scene']
+  },
+  'CKAT-VN-01': {
+    label: 'Từ đường họ Vũ, Làng mộc Đông Ngàn — Đêm trước Giỗ Tổ',
+    layers: ['wind', 'clock', 'office', 'crime_scene']
   }
 }
 

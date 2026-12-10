@@ -23,6 +23,9 @@ test('resolveCaseAudioProfile resolves per-case rain/wind soundscape cleanly wit
   const sa = resolveCaseAudioProfile({ caseCode: 'CKAT-SA-01', title: 'Bản Án Ba Đêm Mưa' })
   assert.deepEqual(sa.layers, ['rain', 'wind', 'ac', 'crime_scene'])
 
+  const vn = resolveCaseAudioProfile({ caseCode: 'CKAT-VN-01', title: 'Hương Khói Đêm Giỗ Tổ Họ Vũ' })
+  assert.deepEqual(vn.layers, ['wind', 'clock', 'office', 'crime_scene'])
+
   const custom = resolveCaseAudioProfile({
     caseCode: 'CUSTOM-99',
     audioProfile: { label: 'Sân thượng lộng gió', layers: ['wind', 'clock', 'invalid_layer'] }

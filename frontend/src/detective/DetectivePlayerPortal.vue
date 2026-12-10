@@ -445,6 +445,15 @@ const dutySchedule = computed(() => {
       copyNote: 'Đêm mưa vừa dứt, ba phòng đọc khóa kín cùng chiếc máy đếm nhịp dừng ở 22:35 vừa được chuyển lên bàn trực.'
     }
   }
+  if (summary.caseCode === 'CKAT-VN-01') {
+    return {
+      clock: '05 : 20',
+      dateLabel: 'THỨ BẢY · 12/04/2025 · 15/03 ÂM LỊCH · CA GIẢI ÁN CHẶNG ' + (room.currentChapterOrder || 1),
+      unitLabel: 'TỔ ĐIỀU TRA HÌNH SỰ · TỪ ĐƯỜNG LÀNG ĐÔNG NGÀN',
+      copyLead: 'Bạn là điều tra viên trực ban sáng sớm Giỗ Tổ.',
+      copyNote: 'Khói trầm trong gian Hậu cung gỗ lim khóa kín vừa kịp tản — cụ Trưởng tộc Vũ Đình Khang đã không qua khỏi trước giờ khai lễ.'
+    }
+  }
   // Extract date/time hints from documents or timeline events when available
   const firstDoc = (room.documents || [])[0]
   const parsedDoc = firstDoc ? parseOfficialDocument(firstDoc) : null
@@ -497,6 +506,27 @@ const callBriefingLines = computed(() => {
         speaker: 'KHOA',
         role: 'khoa',
         text: 'Tôi chưa cho khép hồ sơ. Toàn bộ biên bản, ảnh trích xuất camera và lời khai nhân chứng đã đẩy về bảng ghim của tổ. Đọc kỹ đối chiếu rồi báo ngay cho tôi.'
+      },
+      { speaker: 'BẠN', role: 'you', text: 'Rõ. Có hồ sơ là tôi đọc ngay.' }
+    ]
+  }
+  if (summary.caseCode === 'CKAT-VN-01') {
+    return [
+      { speaker: 'KHOA', role: 'khoa', text: 'Alô. Thượng úy Khoa đây. Sáng sớm ngày Giỗ Tổ mà làng Đông Ngàn đã có án mạng rồi.' },
+      {
+        speaker: 'KHOA',
+        role: 'khoa',
+        text: 'Tôi đang phong tỏa gian Hậu cung Từ đường họ Vũ. Cụ Vũ Đình Khang — Trưởng tộc giữ giấy tờ đất hương hỏa — tử vong ngay trong phòng gỗ lim cài then kín từ bên trong.'
+      },
+      {
+        speaker: 'KHOA',
+        role: 'khoa',
+        text: 'Người nhà nghi ngờ chén trà sen của cô con dâu làm thuốc, nhưng tôi phát hiện lư trầm cháy dở có mùi khét lạ và ô giấy dó sau cửa sổ hậu có vết rách bất thường.'
+      },
+      {
+        speaker: 'KHOA',
+        role: 'khoa',
+        text: 'Họ hàng sắp kéo về làm lễ rất đông, anh chị mở ngay tập hồ sơ khám nghiệm và camera cổng Tam Quan trên bảng ghim để đối chất trước khi chứng cứ bị xóa.'
       },
       { speaker: 'BẠN', role: 'you', text: 'Rõ. Có hồ sơ là tôi đọc ngay.' }
     ]
@@ -849,9 +879,8 @@ const confrontationAngles = computed(() => {
   const docSummary = selectedDocObjs.length
     ? selectedDocObjs.map(d => `${d.docCode} (${d.title})`).join(', ')
     : 'các biên bản đã đính kèm'
-  const isSerialCase = store.activeRoom?.caseDetail?.summary?.caseCode === 'CKAT-SA-01'
-
-  if (isSerialCase) {
+  const caseCode = store.activeRoom?.caseDetail?.summary?.caseCode
+  if (caseCode === 'CKAT-SA-01') {
     return [
       {
         id: 'alibi-cctv',
@@ -876,6 +905,35 @@ const confrontationAngles = computed(() => {
         title: 'Vạch trần lời khai quanh co & động cơ trả thù liên hoàn',
         desc: `Đặt chéo biên bản ghi lời khai của nhân chứng với phản ứng mâu thuẫn của ${suspectName} để buộc đối tượng thừa nhận động cơ.`,
         summaryText: `[Mâu thuẫn lời khai] Đối chiếu lời khai nhân chứng và mối liên hệ chung giữa 3 nạn nhân khiến ${suspectName} phải nhận tội.`
+      }
+    ]
+  }
+
+  if (caseCode === 'CKAT-VN-01') {
+    return [
+      {
+        id: 'vn-alibi-cam',
+        title: `Bẻ gãy ngoại phạm "ngồi bên nhà ngang" của ${suspectName}`,
+        desc: `Đặt trích xuất CAM-01 lúc 21:54 ở hiên sau Hậu cung và lời khai bà Mơ / Thu Hà đối chất trực tiếp với ${suspectName}.`,
+        summaryText: `[Phá ngoại phạm] Dùng CAM-01 lúc 21:54 và lời khai nhân chứng bác bỏ ngoại phạm của ${suspectName}.`
+      },
+      {
+        id: 'vn-locked-room',
+        title: 'Lật tẩy thủ thuật khóa kín cửa sổ hậu bằng dây gai & lỗ giấy dó',
+        desc: `Trình ${docSummary} và dấu vân tay ngay lỗ giấy dó 3mm cùng cuộn dây gai để phá vỡ vỏ bọc "tự sát / phòng khóa kín".`,
+        summaryText: `[Phá màn kịch phòng kín] Viện dẫn ${docSummary} chỉ rõ thủ thuật luồn dây gai gạt then cửa sổ hậu từ bên ngoài.`
+      },
+      {
+        id: 'vn-co-incense',
+        title: 'Bóc tách vai trò trà sen an thần & viên nén khí CO trong lư trầm',
+        desc: `Chỉ rõ trà tâm sen chỉ gây ngủ nhẹ, nguyên nhân tử vong thật là khí CO đậm đặc từ phụ gia hóa chất trộn vào lư trầm trong phòng đóng kín.`,
+        summaryText: `[Cơ chế tử vong] Khẳng định ${suspectName} lợi dụng trà an thần rồi đốt phụ gia sinh khí CO trong lư trầm Hậu cung.`
+      },
+      {
+        id: 'vn-motive-land',
+        title: 'Chốt động cơ đòi đất hương hỏa & khoản cọc 1,8 tỷ trước sáng Giỗ Tổ',
+        desc: `Đưa hợp đồng chuyển nhượng, tờ ủy quyền bị từ chối và tin nhắn Zalo ép bàn giao mặt bằng sáng Giỗ Tổ để buộc ${suspectName} nhận tội.`,
+        summaryText: `[Động cơ tài chính] Trình hợp đồng cọc 1,8 tỷ và tin nhắn đòi quyền Trưởng tộc khiến ${suspectName} hết đường chối cãi.`
       }
     ]
   }

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 400">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#c9c2b8"/>
+      <stop offset="100%" stop-color="#9c9387"/>
+    </linearGradient>
+  </defs>
+  <rect width="320" height="400" fill="url(#bg)"/>
+  <!-- Brown polo shirt -->
+  <path d="M44 400 C56 302 98 282 160 282 C222 282 264 302 276 400 Z" fill="#4b3629"/>
+  <polygon points="128,282 160,322 192,282 184,268 136,268" fill="#3a281e"/>
+  <!-- Neck -->
+  <rect x="136" y="236" width="48" height="48" rx="14" fill="#b88966"/>
+  <!-- Ears -->
+  <ellipse cx="95" cy="176" rx="10" ry="19" fill="#b2825e"/>
+  <ellipse cx="225" cy="176" rx="10" ry="19" fill="#b2825e"/>
+  <!-- Weathered square jaw -->
+  <path d="M98 128 C98 82 222 82 222 128 L218 196 C214 234 190 256 160 256 C130 256 106 234 102 196 Z" fill="#c69570"/>
+  <!-- Cropped graying hair -->
+  <path d="M98 144 C94 94 120 68 160 68 C200 68 226 94 222 144 C212 106 188 96 160 96 C132 96 108 106 98 144 Z" fill="#373330"/>
+  <!-- Furrowed brows -->
+  <path d="M118 148 L149 152" stroke="#292524" stroke-width="4.2" stroke-linecap="round"/>
+  <path d="M171 152 L202 148" stroke="#292524" stroke-width="4.2" stroke-linecap="round"/>
+  <!-- Eyes -->
+  <ellipse cx="133" cy="164" rx="8" ry="4.5" fill="#fff"/>
+  <circle cx="133" cy="164" r="3.6" fill="#1c1917"/>
+  <ellipse cx="187" cy="164" rx="8" ry="4.5" fill="#fff"/>
+  <circle cx="187" cy="164" r="3.6" fill="#1c1917"/>
+  <!-- Nose & tense mouth -->
+  <path d="M160 160 L154 195 L168 197" fill="none" stroke="#966847" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M140 220 Q160 214 180 220" fill="none" stroke="#6e4735" stroke-width="2.6" stroke-linecap="round"/>
+  <text x="16" y="384" font-family="monospace" font-size="11" fill="#3f3a34" font-weight="bold">CHAR-04 · 52T</text>
+</svg>

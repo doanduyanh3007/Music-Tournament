@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 520">
+  <rect width="800" height="520" fill="#1a1512"/>
+  <g stroke="#2d241e" stroke-width="1">
+    <line x1="0" y1="65" x2="800" y2="65"/><line x1="0" y1="130" x2="800" y2="130"/>
+    <line x1="0" y1="195" x2="800" y2="195"/><line x1="0" y1="260" x2="800" y2="260"/>
+    <line x1="0" y1="325" x2="800" y2="325"/><line x1="0" y1="390" x2="800" y2="390"/>
+    <line x1="100" y1="0" x2="100" y2="520"/><line x1="200" y1="0" x2="200" y2="520"/>
+    <line x1="300" y1="0" x2="300" y2="520"/><line x1="400" y1="0" x2="400" y2="520"/>
+    <line x1="500" y1="0" x2="500" y2="520"/><line x1="600" y1="0" x2="600" y2="520"/>
+    <line x1="700" y1="0" x2="700" y2="520"/>
+  </g>
+  <!-- Title -->
+  <text x="32" y="38" fill="#eab308" font-family="monospace" font-size="16" font-weight="bold">SƠ ĐỒ KHÁM NGHIỆM HIỆN TRƯỜNG · TỪ ĐƯỜNG HỌ VŨ (LÀNG ĐÔNG NGÀN)</text>
+  <text x="32" y="58" fill="#a8a29e" font-family="monospace" font-size="11">ĐO ĐẠC TỶ LỆ 1:80 · HỒ SƠ CKAT-VN-01</text>
+
+  <!-- Hau Cung (Locked Room) -->
+  <rect x="60" y="90" width="380" height="270" fill="rgba(120,53,15,0.18)" stroke="#d6c29f" stroke-width="4"/>
+  <text x="76" y="116" fill="#fef3c7" font-family="monospace" font-size="14" font-weight="bold">GIAN HẬU CUNG (KHÓA THEN TRONG)</text>
+
+  <!-- Cua so hau with hemp fiber mark -->
+  <line x1="60" y1="165" x2="60" y2="235" stroke="#ef4444" stroke-width="7"/>
+  <circle cx="60" cy="200" r="14" fill="none" stroke="#ef4444" stroke-width="2" stroke-dasharray="3 2"/>
+  <text x="72" y="198" fill="#fca5a5" font-family="monospace" font-size="11" font-weight="bold">V1: CHỐT GỖ CỬA SỔ HẬU (CÓ XƠ DÂY GAI)</text>
+
+  <!-- Ban tho to & Lu tram -->
+  <rect x="175" y="102" width="160" height="44" fill="#451a03" stroke="#d97706" stroke-width="2"/>
+  <text x="198" y="128" fill="#fde68a" font-family="monospace" font-size="11">BÀN THỜ TỔ · HOÀNH PHI</text>
+  <circle cx="255" cy="158" r="12" fill="#b45309" stroke="#fde047" stroke-width="2"/>
+  <text x="275" y="162" fill="#fde047" font-family="monospace" font-size="11">V2: LƯ TRẦM ĐỒNG (KHÍ CO CAO)</text>
+
+  <!-- Victim silhouette & ceramic shards -->
+  <ellipse cx="240" cy="260" rx="52" ry="26" fill="rgba(220,38,38,0.22)" stroke="#ef4444" stroke-width="2" stroke-dasharray="5 3"/>
+  <text x="200" y="264" fill="#fecaca" font-family="monospace" font-size="11" font-weight="bold">VỊ TRÍ NẠN NHÂN</text>
+  <polygon points="315,245 328,256 320,268 308,260" fill="#93c5fd" stroke="#fff"/>
+  <text x="334" y="258" fill="#bae6fd" font-family="monospace" font-size="11">V3: BÌNH CHU ĐẬU VỠ &amp; CHÉN TRÀ</text>
+
+  <!-- Cua chinh Hau cung (Bolt locked) -->
+  <line x1="210" y1="360" x2="290" y2="360" stroke="#f59e0b" stroke-width="7"/>
+  <text x="170" y="382" fill="#fcd34d" font-family="monospace" font-size="11">CỬA LIM THEN CÀI TRONG</text>
+
+  <!-- Courtyard & Old Well -->
+  <rect x="470" y="90" width="275" height="270" fill="rgba(24,24,27,0.5)" stroke="#78716c" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="488" y="116" fill="#d6d3d1" font-family="monospace" font-size="13" font-weight="bold">SÂN GẠCH &amp; GIẾNG CỔ</text>
+  <circle cx="670" cy="185" r="28" fill="#1e293b" stroke="#94a3b8" stroke-width="3"/>
+  <text x="580" y="232" fill="#93c5fd" font-family="monospace" font-size="11">GIẾNG ĐÁ (CAM-01 · 21:48)</text>
+
+  <!-- Nha Ngang -->
+  <rect x="470" y="300" width="275" height="60" fill="#292524" stroke="#a8a29e" stroke-width="2"/>
+  <text x="490" y="335" fill="#e7e5e4" font-family="monospace" font-size="12">NHÀ NGANG (BÀN UỐNG RƯỢU — TUẤN KHAI)</text>
+
+  <!-- Scale & legend -->
+  <rect x="60" y="405" width="685" height="82" rx="4" fill="#14110f" stroke="#44403c"/>
+  <text x="78" y="432" fill="#fca5a5" font-family="monospace" font-size="12" font-weight="bold">GHI CHÚ KỸ THUẬT HIỆN TRƯỜNG:</text>
+  <text x="78" y="454" fill="#d6d3d1" font-family="monospace" font-size="11">- Cửa sổ hậu dán giấy dó bị khoét khe nhỏ vừa sợi dây gai 2mm ngay ngang tầm then cài.</text>
+  <text x="78" y="474" fill="#d6d3d1" font-family="monospace" font-size="11">- Toàn bộ cửa gỗ lim không có dấu cạy phá từ bên ngoài; cửa sổ hẹp chỉ luồn vừa tay/dây.</text>
+</svg>
