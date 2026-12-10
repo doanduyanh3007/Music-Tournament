@@ -188,34 +188,78 @@ class DetectivePhase5Test {
                         ))))
                 .andExpect(status().isCreated());
 
-        // Propose QST-01 & QST-02, then mate-2 agrees -> consensusReached=true
-        for (var entry : Map.of("QST-01", "DOC-03", "QST-02", "CHAR-02").entrySet()) {
-            mvc.perform(post("/api/detective/team-decisions")
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content(json.writeValueAsString(Map.of(
-                                    "roomId", roomId,
-                                    "chapterCode", "CH-01",
-                                    "questionCode", entry.getKey(),
-                                    "selectedAnswer", entry.getValue(),
-                                    "playerKey", "host-1",
-                                    "displayName", "Minh"
-                            ))))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.consensusReached").value(false));
+        // Cannot advance to CH-02 or submit confrontation before solving CH-01
+        mvc.perform(post("/api/detective/rooms/" + roomCode + "/advance-chapter?playerKey=host-1"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/detective/confrontations/submit")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "roomId", roomId,
+                                "accusedCharCode", "CHAR-02",
+                                "supportingEvidenceCodes", List.of("DOC-01"),
+                                "reasoningSummary", "Thử chốt kết án sớm khi chưa giải xong chặng.",
+                                "playerKey", "host-1",
+                                "displayName", "Minh"
+                        ))))
+                .andExpect(status().isBadRequest());
 
-            mvc.perform(post("/api/detective/team-decisions")
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content(json.writeValueAsString(Map.of(
-                                    "roomId", roomId,
-                                    "chapterCode", "CH-01",
-                                    "questionCode", entry.getKey(),
-                                    "selectedAnswer", entry.getValue(),
-                                    "playerKey", "mate-2",
-                                    "displayName", "Lan"
-                            ))))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.consensusReached").value(true));
-        }
+        // Propose & agree QST-01 (CH-01) -> consensusReached=true, then advance to CH-02 and solve QST-02
+        mvc.perform(post("/api/detective/team-decisions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "roomId", roomId,
+                                "chapterCode", "CH-01",
+                                "questionCode", "QST-01",
+                                "selectedAnswer", "DOC-03",
+                                "playerKey", "host-1",
+                                "displayName", "Minh"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.consensusReached").value(false));
+
+        mvc.perform(post("/api/detective/team-decisions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "roomId", roomId,
+                                "chapterCode", "CH-01",
+                                "questionCode", "QST-01",
+                                "selectedAnswer", "DOC-03",
+                                "playerKey", "mate-2",
+                                "displayName", "Lan"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.consensusReached").value(true));
+
+        mvc.perform(post("/api/detective/rooms/" + roomCode + "/advance-chapter?playerKey=host-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.currentChapterOrder").value(2))
+                .andExpect(jsonPath("$.documents.length()").value(4));
+
+        mvc.perform(post("/api/detective/team-decisions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "roomId", roomId,
+                                "chapterCode", "CH-02",
+                                "questionCode", "QST-02",
+                                "selectedAnswer", "CHAR-02",
+                                "playerKey", "host-1",
+                                "displayName", "Minh"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.consensusReached").value(false));
+
+        mvc.perform(post("/api/detective/team-decisions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "roomId", roomId,
+                                "chapterCode", "CH-02",
+                                "questionCode", "QST-02",
+                                "selectedAnswer", "CHAR-02",
+                                "playerKey", "mate-2",
+                                "displayName", "Lan"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.consensusReached").value(true));
 
         // 4. Create & publish v1.1 -> active room remains locked to v1Id, and rollback to v1Id works
         JsonNode v11 = json.readTree(mvc.perform(post("/api/detective/admin/cases/" + caseId + "/versions")
@@ -273,7 +317,38 @@ class DetectivePhase5Test {
                         ))))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString());
+        String room2Code = room2.get("roomCode").asText();
         long room2Id = room2.get("roomId").asLong();
+
+        mvc.perform(post("/api/detective/team-decisions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "roomId", room2Id,
+                                "chapterCode", "CH-01",
+                                "questionCode", "QST-01",
+                                "selectedAnswer", "DOC-01",
+                                "playerKey", "solo-2",
+                                "displayName", "Huy"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.consensusReached").value(true));
+
+        mvc.perform(post("/api/detective/rooms/" + room2Code + "/advance-chapter?playerKey=solo-2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.currentChapterOrder").value(2));
+
+        mvc.perform(post("/api/detective/team-decisions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "roomId", room2Id,
+                                "chapterCode", "CH-02",
+                                "questionCode", "QST-02",
+                                "selectedAnswer", "CHAR-01",
+                                "playerKey", "solo-2",
+                                "displayName", "Huy"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.consensusReached").value(true));
 
         mvc.perform(post("/api/detective/confrontations/submit")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -321,11 +396,38 @@ class DetectivePhase5Test {
                                 "displayName", "Thám tử Khoa"
                         ))))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.documents.length()").value(9))
+                .andExpect(jsonPath("$.documents.length()").value(3))
                 .andExpect(jsonPath("$.chaptersPackage.chapters.length()").value(3))
                 .andReturn().getResponse().getContentAsString());
+        long saRoomId = room.get("roomId").asLong();
+        String saRoomCode = room.get("roomCode").asText();
         assertThat(room.get("documents").toString())
                 .contains("/detective-cases/serial-01/evd-scene.jpg")
+                .doesNotContain("/detective-cases/serial-01/evd-cctv.jpg");
+
+        // Cannot skip to CH-02 before solving QST-01
+        mvc.perform(post("/api/detective/rooms/" + saRoomCode + "/advance-chapter?playerKey=sa-player"))
+                .andExpect(status().isBadRequest());
+
+        mvc.perform(post("/api/detective/team-decisions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "roomId", saRoomId,
+                                "chapterCode", "CH-01",
+                                "questionCode", "QST-01",
+                                "selectedAnswer", "Đầu độc Aconitine qua đường uống",
+                                "playerKey", "sa-player",
+                                "displayName", "Thám tử Khoa"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.consensusReached").value(true));
+
+        JsonNode roomCh2 = json.readTree(mvc.perform(post("/api/detective/rooms/" + saRoomCode + "/advance-chapter?playerKey=sa-player"))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.currentChapterOrder").value(2))
+                        .andExpect(jsonPath("$.documents.length()").value(6))
+                        .andReturn().getResponse().getContentAsString());
+        assertThat(roomCh2.get("documents").toString())
                 .contains("/detective-cases/serial-01/evd-cctv.jpg");
     }
 }

@@ -201,11 +201,28 @@ public class DetectiveMultiplayerService {
         if (!room.getHostPlayerKey().equals(playerKey)) {
             throw new IllegalStateException("Chỉ trưởng phòng mới có quyền mở khóa chặng tiếp theo.");
         }
-        var chapters = playerCaseQuery.getPublishedChapters(room.getCaseId(), room.getLockedVersionId()).chapters();
-        if (room.getCurrentChapterOrder() < chapters.size()) {
-            room.setCurrentChapterOrder(room.getCurrentChapterOrder() + 1);
-            roomRepo.save(room);
+        var chaptersPackage = playerCaseQuery.getPublishedChapters(room.getCaseId(), room.getLockedVersionId());
+        int maxOrder = maxChapterOrder(chaptersPackage);
+        if (room.getCurrentChapterOrder() >= maxOrder) {
+            return buildRoomState(room, playerKey);
         }
+
+        Set<String> unlockedCodes = unlockedChapterCodes(chaptersPackage, room.getCurrentChapterOrder());
+        var requiredQuestions = chaptersPackage.questions().stream()
+                .filter(q -> unlockedCodes.contains(q.chapterCode()))
+                .toList();
+        Map<String, DetectiveTeamDecision> decisionByQuestion = decisionMapForRoom(room.getId());
+        long solvedCount = requiredQuestions.stream()
+                .filter(q -> isQuestionConsensusReached(q.questionCode(), decisionByQuestion))
+                .count();
+        if (solvedCount < requiredQuestions.size()) {
+            throw new IllegalStateException(
+                    "Chưa thể mở khóa chặng tiếp theo: đội phải thống nhất xong toàn bộ nhiệm vụ chặng hiện tại ("
+                            + solvedCount + "/" + requiredQuestions.size() + ").");
+        }
+
+        room.setCurrentChapterOrder(room.getCurrentChapterOrder() + 1);
+        roomRepo.save(room);
         return buildRoomState(room, playerKey);
     }
 
@@ -260,13 +277,23 @@ public class DetectiveMultiplayerService {
         String pKey = req.playerKey().trim();
         String ans = req.selectedAnswer().trim();
 
+        var chaptersPackage = playerCaseQuery.getPublishedChapters(room.getCaseId(), room.getLockedVersionId());
+        Set<String> unlockedCodes = unlockedChapterCodes(chaptersPackage, room.getCurrentChapterOrder());
+        var targetQuestion = chaptersPackage.questions().stream()
+                .filter(q -> q.questionCode().equalsIgnoreCase(qCode))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("Không tìm thấy nhiệm vụ " + qCode + " trong hồ sơ vụ án."));
+        if (!unlockedCodes.contains(targetQuestion.chapterCode())) {
+            throw new IllegalStateException("Chặng chứa nhiệm vụ " + qCode + " chưa được mở khóa.");
+        }
+
         DetectiveTeamDecision decision = decisionRepo.findByRoomIdAndQuestionCodeIgnoreCase(room.getId(), qCode)
                 .orElseGet(DetectiveTeamDecision::new);
 
         List<String> approvedKeys;
         if (decision.getId() == null || !decision.getSelectedAnswer().equalsIgnoreCase(ans)) {
             decision.setRoomId(room.getId());
-            decision.setChapterCode(req.chapterCode().trim().toUpperCase(Locale.ROOT));
+            decision.setChapterCode(targetQuestion.chapterCode().toUpperCase(Locale.ROOT));
             decision.setQuestionCode(qCode);
             decision.setSelectedAnswer(ans);
             decision.setProposedByPlayerKey(pKey);
@@ -299,8 +326,26 @@ public class DetectiveMultiplayerService {
             throw new IllegalStateException("Đội đã hoàn thành đối chất cho phòng này.");
         }
 
+        var chaptersPackage = playerCaseQuery.getPublishedChapters(room.getCaseId(), room.getLockedVersionId());
+        int maxOrder = maxChapterOrder(chaptersPackage);
+        if (room.getCurrentChapterOrder() < maxOrder) {
+            throw new IllegalStateException(
+                    "Chưa thể kết án & đối chất cuối cùng: đội phải mở khóa đến chặng cuối ("
+                            + room.getCurrentChapterOrder() + "/" + maxOrder + ").");
+        }
+        Map<String, DetectiveTeamDecision> decisionByQuestion = decisionMapForRoom(room.getId());
+        var allQuestions = chaptersPackage.questions();
+        long solvedCount = allQuestions.stream()
+                .filter(q -> isQuestionConsensusReached(q.questionCode(), decisionByQuestion))
+                .count();
+        if (solvedCount < allQuestions.size()) {
+            throw new IllegalStateException(
+                    "Chưa thể kết án & đối chất cuối cùng: đội cần thống nhất toàn bộ nhiệm vụ các chặng trước ("
+                            + solvedCount + "/" + allQuestions.size() + ").");
+        }
+
         Map<String, String> teamAnswers = new LinkedHashMap<>();
-        for (DetectiveTeamDecision d : decisionRepo.findByRoomIdOrderByQuestionCodeAsc(room.getId())) {
+        for (DetectiveTeamDecision d : decisionByQuestion.values()) {
             teamAnswers.put(d.getQuestionCode(), d.getSelectedAnswer());
         }
         Set<String> evidenceSet = new LinkedHashSet<>();
@@ -349,8 +394,39 @@ public class DetectiveMultiplayerService {
     private RoomStateDto buildRoomState(DetectiveRoom room, String viewerPlayerKey) {
         Long verId = room.getLockedVersionId();
         var caseDetail = playerCaseQuery.getPublishedCaseDetail(room.getCaseId(), verId);
-        var chaptersPackage = playerCaseQuery.getPublishedChapters(room.getCaseId(), verId);
-        var docs = playerCaseQuery.listDocumentsForVersion(room.getCaseId(), verId);
+        var rawChaptersPackage = playerCaseQuery.getPublishedChapters(room.getCaseId(), verId);
+        var allDocs = playerCaseQuery.listDocumentsForVersion(room.getCaseId(), verId);
+
+        Set<String> unlockedCodes = unlockedChapterCodes(rawChaptersPackage, room.getCurrentChapterOrder());
+        var visibleChapterDocs = rawChaptersPackage.chapterDocuments().stream()
+                .filter(cd -> unlockedCodes.contains(cd.chapterCode()))
+                .toList();
+        var visibleQuestions = rawChaptersPackage.questions().stream()
+                .filter(q -> unlockedCodes.contains(q.chapterCode()))
+                .toList();
+        var visibleChallenges = rawChaptersPackage.challenges().stream()
+                .filter(ch -> unlockedCodes.contains(ch.chapterCode()))
+                .toList();
+
+        var chaptersPackage = new PlayerChapterPackageDto(
+                rawChaptersPackage.caseId(),
+                rawChaptersPackage.versionId(),
+                rawChaptersPackage.chapters(),
+                visibleChapterDocs,
+                visibleQuestions,
+                visibleChallenges
+        );
+
+        Set<String> allMappedDocCodes = new HashSet<>();
+        rawChaptersPackage.chapterDocuments().forEach(cd -> allMappedDocCodes.add(cd.docCode()));
+        Set<String> unlockedDocCodes = new HashSet<>();
+        visibleChapterDocs.forEach(cd -> unlockedDocCodes.add(cd.docCode()));
+
+        List<PlayerDocumentDto> docs = rawChaptersPackage.chapterDocuments().isEmpty()
+                ? allDocs
+                : allDocs.stream()
+                        .filter(d -> unlockedDocCodes.contains(d.docCode()) || !allMappedDocCodes.contains(d.docCode()))
+                        .toList();
 
         List<RoomPlayerDto> players = playerRepo.findByRoomIdOrderByJoinedAtAscIdAsc(room.getId()).stream()
                 .map(p -> new RoomPlayerDto(p.getPlayerKey(), p.getDisplayName(), p.isHost(), p.getJoinedAt()))
@@ -390,6 +466,36 @@ public class DetectiveMultiplayerService {
                 verId, room.getHostPlayerKey(), room.getStatus(), room.getCurrentChapterOrder(),
                 caseDetail, chaptersPackage, docs, players, highlights, notes, decisions, confrontDto
         );
+    }
+
+    private Set<String> unlockedChapterCodes(PlayerChapterPackageDto chaptersPackage, int currentChapterOrder) {
+        Set<String> codes = new LinkedHashSet<>();
+        for (var ch : chaptersPackage.chapters()) {
+            if (ch.chapterOrder() <= currentChapterOrder) {
+                codes.add(ch.chapterCode());
+            }
+        }
+        return codes;
+    }
+
+    private int maxChapterOrder(PlayerChapterPackageDto chaptersPackage) {
+        return chaptersPackage.chapters().stream()
+                .mapToInt(ch -> ch.chapterOrder())
+                .max()
+                .orElse(1);
+    }
+
+    private Map<String, DetectiveTeamDecision> decisionMapForRoom(Long roomId) {
+        Map<String, DetectiveTeamDecision> map = new LinkedHashMap<>();
+        for (DetectiveTeamDecision d : decisionRepo.findByRoomIdOrderByQuestionCodeAsc(roomId)) {
+            map.put(d.getQuestionCode().toUpperCase(Locale.ROOT), d);
+        }
+        return map;
+    }
+
+    private boolean isQuestionConsensusReached(String questionCode, Map<String, DetectiveTeamDecision> decisionByQuestion) {
+        DetectiveTeamDecision d = decisionByQuestion.get(questionCode.toUpperCase(Locale.ROOT));
+        return d != null && d.isConsensusReached();
     }
 
     private DetectiveRoom resolveRoom(String idOrCode) {

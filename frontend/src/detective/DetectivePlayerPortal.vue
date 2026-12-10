@@ -473,6 +473,24 @@ const solvedQuestionsCount = computed(
   () => visibleQuestions.value.filter(q => decisionFor(q.questionCode)?.consensusReached).length
 )
 
+const allUnlockedQuestionsSolved = computed(() =>
+  visibleQuestions.value.every(q => decisionFor(q.questionCode)?.consensusReached)
+)
+
+const canAdvanceChapter = computed(() => {
+  const room = store.activeRoom
+  if (!room || room.currentChapterOrder >= chapters.value.length) return false
+  return allUnlockedQuestionsSolved.value
+})
+
+const canAccessConfrontation = computed(() => {
+  const room = store.activeRoom
+  if (!room) return false
+  if (room.confrontation) return true
+  const maxOrder = chapters.value.length || 1
+  return room.currentChapterOrder >= maxOrder && allUnlockedQuestionsSolved.value
+})
+
 const activeInterrogationQuestion = computed(() => {
   const qs = visibleQuestions.value
   if (!qs.length) return null
@@ -873,7 +891,7 @@ async function proposeOrAgree(q, customAnswer = null) {
 const confrontationAngles = computed(() => {
   const suspect = charByCode(confrontForm.value.accusedCharCode)
   const suspectName = suspect ? suspect.name : 'nghi phạm đã chọn'
-  const selectedDocObjs = (store.activeRoom?.documents || []).filter(d =>
+  const selectedDocObjs = visibleDocuments.value.filter(d =>
     confrontForm.value.supportingEvidenceCodes.includes(d.docCode)
   )
   const docSummary = selectedDocObjs.length
@@ -1013,6 +1031,12 @@ async function commitConfrontation() {
 
 async function handleAdvanceChapter() {
   errMsg.value = ''
+  if (!canAdvanceChapter.value) {
+    const msg = 'Cần thống nhất hết nhiệm vụ ở chặng hiện tại trước khi mở chặng tiếp theo.'
+    errMsg.value = msg
+    showToast(msg)
+    return
+  }
   try {
     await store.advanceChapter()
     selectedChapterOrder.value = store.activeRoom.currentChapterOrder
@@ -1054,6 +1078,17 @@ function openSubmitOverlay() {
     }
     hintExpanded.value = revealedHints.value.includes(q.questionCode)
   }
+}
+
+function switchSubmitSubTab(tab) {
+  if (tab === 'confront' && !canAccessConfrontation.value) {
+    const msg = 'Cần hoàn thành toàn bộ các chặng và chốt đủ nhiệm vụ trước khi mở Kết án & Đối chất.'
+    errMsg.value = msg
+    showToast(msg)
+    return
+  }
+  audio.playSfx('tab_switch')
+  submitSubTab.value = tab
 }
 
 function selectMissionQuestion(q) {
@@ -1551,24 +1586,28 @@ function playerNameByKey(pKey) {
           <button
             class="ckat-room-tab"
             :class="{ active: submitSubTab === 'questions' }"
-            @click="submitSubTab = 'questions'"
+            @click="switchSubmitSubTab('questions')"
           >
             Nhiệm vụ chặng ({{ solvedQuestionsCount }}/{{ visibleQuestions.length }})
           </button>
           <button
             class="ckat-room-tab"
-            :class="{ active: submitSubTab === 'confront' }"
-            @click="submitSubTab = 'confront'"
+            :class="{ active: submitSubTab === 'confront', locked: !canAccessConfrontation }"
+            :disabled="!canAccessConfrontation"
+            :title="canAccessConfrontation ? 'Chuyển sang phòng Kết án & Đối chất cuối cùng' : 'Hoàn thành hết nhiệm vụ các chặng để mở khóa'"
+            @click="switchSubmitSubTab('confront')"
           >
-            ⚖ Kết án &amp; Đối chất
+            <span v-if="!canAccessConfrontation">🔒 </span>⚖ Kết án &amp; Đối chất
           </button>
           <button
             v-if="isHost && store.activeRoom.currentChapterOrder < chapters.length"
-            class="ckat-room-tab"
-            style="background:#7f1d1d;color:#fef2f2;"
+            class="ckat-room-tab ckat-advance-tab"
+            :class="{ ready: canAdvanceChapter, locked: !canAdvanceChapter }"
+            :disabled="!canAdvanceChapter"
+            :title="canAdvanceChapter ? `Mở khóa Chặng ${store.activeRoom.currentChapterOrder + 1}` : 'Thống nhất hết nhiệm vụ chặng hiện tại để mở khóa'"
             @click="handleAdvanceChapter"
           >
-            Mở Chặng {{ store.activeRoom.currentChapterOrder + 1 }} →
+            <span v-if="!canAdvanceChapter">🔒 </span>Mở Chặng {{ store.activeRoom.currentChapterOrder + 1 }} →
           </button>
         </div>
 
@@ -1583,9 +1622,18 @@ function playerNameByKey(pKey) {
 
         <div v-if="!visibleQuestions.length" class="ckat-verdict-dossier text-center">
           <div class="ckat-prompt-eyebrow">CHẶNG HIỆN TẠI KHÔNG CÓ CÂU HỎI BỔ SUNG</div>
-          <h3 class="ckat-prompt-headline" style="font-size:28px;">SẴN SÀNG KẾT ÁN &amp; ĐỐI CHẤT CUỐI CÙNG</h3>
-          <p class="ckat-prompt-sub">Mở chặng tiếp theo hoặc chuyển sang tab Kết án để chỉ mặt thủ phạm.</p>
-          <button class="ckat-send-khoa-btn ready" @click="submitSubTab = 'confront'">SANG ĐỐI CHẤT CUỐI CÙNG →</button>
+          <h3 class="ckat-prompt-headline" style="font-size:28px;">
+            {{ canAccessConfrontation ? 'SẴN SÀNG KẾT ÁN &amp; ĐỐI CHẤT CUỐI CÙNG' : 'CHẶNG HIỆN TẠI ĐÃ HOÀN TẤT' }}
+          </h3>
+          <p class="ckat-prompt-sub">
+            {{
+              canAccessConfrontation
+                ? 'Chuyển sang tab Kết án để chỉ mặt thủ phạm.'
+                : 'Trưởng phòng có thể bấm "Mở Chặng tiếp theo" ở thanh trên để tiếp tục điều tra.'
+            }}
+          </p>
+          <button v-if="canAccessConfrontation" class="ckat-send-khoa-btn ready" @click="switchSubmitSubTab('confront')">SANG ĐỐI CHẤT CUỐI CÙNG →</button>
+          <button v-else-if="canAdvanceChapter && isHost" class="ckat-send-khoa-btn ready" @click="handleAdvanceChapter">MỞ CHẶNG {{ store.activeRoom.currentChapterOrder + 1 }} →</button>
         </div>
 
         <template v-else-if="activeInterrogationQuestion">
@@ -1737,7 +1785,20 @@ function playerNameByKey(pKey) {
           </button>
         </div>
         <div class="ckat-dock-footnote">
-          Cả đội cùng chọn chung một phương án để chốt báo cáo chặng. Mở manh mối sẽ trừ 100 điểm hồ sơ.
+          <template v-if="store.activeRoom.currentChapterOrder < chapters.length">
+            {{
+              canAdvanceChapter
+                ? `Chặng ${store.activeRoom.currentChapterOrder} đã hoàn tất — ${isHost ? `bấm "Mở Chặng ${store.activeRoom.currentChapterOrder + 1} →" ở thanh trên để mở hồ sơ chặng mới.` : 'chờ trưởng phòng mở chặng tiếp theo.'}`
+                : `Hoàn thành thống nhất toàn bộ nhiệm vụ chặng hiện tại (${solvedQuestionsCount}/${visibleQuestions.length}) để mở khóa Chặng ${store.activeRoom.currentChapterOrder + 1}. Mở manh mối trừ 100 điểm.`
+            }}
+          </template>
+          <template v-else>
+            {{
+              canAccessConfrontation
+                ? 'Đã hoàn thành tất cả chặng — chuyển sang tab "⚖ Kết án & Đối chất" để chỉ mặt thủ phạm.'
+                : `Cả đội cùng chọn chung một phương án (${solvedQuestionsCount}/${visibleQuestions.length}) để mở khóa Kết án & Đối chất. Mở manh mối sẽ trừ 100 điểm hồ sơ.`
+            }}
+          </template>
         </div>
       </div>
 
@@ -1852,7 +1913,7 @@ function playerNameByKey(pKey) {
             </div>
             <div class="d-flex flex-wrap gap-2">
               <button
-                v-for="d in store.activeRoom.documents"
+                v-for="d in visibleDocuments"
                 :key="d.docCode"
                 type="button"
                 class="ckat-mission-pill"
@@ -1879,9 +1940,9 @@ function playerNameByKey(pKey) {
                 @click="toggleConfrontAngle(angle.id)"
               >
                 <span class="ckat-choice-letter">{{ optionLetter(idx) }}</span>
-                <div class="flex-1">
-                  <div style="font-size:13.5px;font-weight:700;color:#f4efe6;">{{ angle.title }}</div>
-                  <div style="font-size:12px;color:#b5a99c;margin-top:3px;line-height:1.45;">{{ angle.desc }}</div>
+                <div class="ckat-choice-body">
+                  <div class="ckat-choice-title">{{ angle.title }}</div>
+                  <div class="ckat-choice-desc">{{ angle.desc }}</div>
                 </div>
                 <span v-if="selectedConfrontAngles.includes(angle.id)" class="ckat-choice-team-pill">✓ ĐÃ CHỌN</span>
               </button>
