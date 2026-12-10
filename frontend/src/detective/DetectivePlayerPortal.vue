@@ -424,6 +424,42 @@ const teamScore = computed(() => {
   return Math.max(0, 1000 + agreed * 50 - penalty)
 })
 
+const dutySchedule = computed(() => {
+  const room = store.activeRoom
+  const summary = room?.caseDetail?.summary
+  if (!summary) {
+    return {
+      clock: '07 : 35',
+      dateLabel: 'CA TRỰC ĐIỀU TRA',
+      unitLabel: 'TỔ ĐIỀU TRA HÌNH SỰ · CKAT DETECTIVE',
+      copyLead: 'Bạn là điều tra viên trực ban.',
+      copyNote: 'Cả đêm không có gì — cho đến khi điện thoại bàn reo lên lúc giao ca.'
+    }
+  }
+  if (summary.caseCode === 'CKAT-SA-01') {
+    return {
+      clock: '07 : 35',
+      dateLabel: 'THỨ TƯ · 09/04/2025 · CA GIẢI ÁN CHẶNG ' + (room.currentChapterOrder || 1),
+      unitLabel: 'TỔ ĐIỀU TRA HÌNH SỰ · KHU TẬP THỂ THANH HÀ',
+      copyLead: 'Bạn là điều tra viên trực ban.',
+      copyNote: 'Đêm mưa vừa dứt, ba phòng đọc khóa kín cùng chiếc máy đếm nhịp dừng ở 22:35 vừa được chuyển lên bàn trực.'
+    }
+  }
+  // Extract date/time hints from documents or timeline events when available
+  const firstDoc = (room.documents || [])[0]
+  const parsedDoc = firstDoc ? parseOfficialDocument(firstDoc) : null
+  const docDate = parsedDoc?.meta?.placeDate && !parsedDoc.meta.placeDate.includes('Hư cấu')
+    ? parsedDoc.meta.placeDate.toUpperCase()
+    : 'NGÀY GIẢI ÁN · HỒ SƠ MỚI TIẾP NHẬN'
+  return {
+    clock: '07 : 35',
+    dateLabel: `${docDate} · CHẶNG ${room.currentChapterOrder || 1}`,
+    unitLabel: `HỒ SƠ ${summary.caseCode} · PHÒNG CO-OP ${room.roomCode}`,
+    copyLead: 'Bạn là điều tra viên trực ban.',
+    copyNote: `Hồ sơ "${summary.title}" vừa được niêm phong chuyển về bàn trực sáng nay.`
+  }
+})
+
 const solvedQuestionsCount = computed(
   () => visibleQuestions.value.filter(q => decisionFor(q.questionCode)?.consensusReached).length
 )
@@ -1162,15 +1198,15 @@ function playerNameByKey(pKey) {
       </div>
 
       <div class="ckat-intro-content">
-        <div class="ckat-intro-clock">{{ currentClock }}</div>
+        <div class="ckat-intro-clock">{{ dutySchedule.clock }}</div>
         <div class="ckat-intro-sub">
-          HỒ SƠ {{ store.activeRoom.caseDetail.summary.caseCode }} · PHÒNG CO-OP {{ store.activeRoom.roomCode }}<br>
-          TỔ ĐIỀU TRA HÌNH SỰ · CKAT DETECTIVE
+          {{ dutySchedule.dateLabel }}<br>
+          {{ dutySchedule.unitLabel }} · PHÒNG {{ store.activeRoom.roomCode }}
         </div>
         <div class="ckat-intro-copy">
-          Bạn là điều tra viên trực ban.<br>
+          {{ dutySchedule.copyLead }}<br>
           <strong>{{ store.activeRoom.caseDetail.summary.title }}</strong><br>
-          {{ store.activeRoom.caseDetail.summary.publicDescription }}
+          {{ dutySchedule.copyNote }}
         </div>
         <button class="ckat-duty-btn" @click="startDutyCall">VÀO CA TRỰC</button>
       </div>
@@ -1214,7 +1250,7 @@ function playerNameByKey(pKey) {
       <div class="ckat-call-stage">
         <div class="ckat-call-header">
           <span class="ckat-call-pulse"></span>
-          <span>CUỘC GỌI · {{ currentClock.replace(/\s+/g, '') }} · ĐƯỜNG DÂY NỘI BỘ</span>
+          <span>CUỘC GỌI · {{ dutySchedule.clock.replace(/\s+/g, '') }} · {{ dutySchedule.dateLabel }}</span>
           <div class="ckat-call-eq" aria-hidden="true">
             <span></span><span></span><span></span><span></span>
           </div>
