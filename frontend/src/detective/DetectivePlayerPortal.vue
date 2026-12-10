@@ -1,9 +1,13 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useDetectivePlayerStore } from './stores/useDetectivePlayerStore.js'
+import { useDetectiveAudio } from './audio/AudioManager.js'
+import DetectiveAudioSettings from './audio/DetectiveAudioSettings.vue'
 import './detective.css'
 
 const store = useDetectivePlayerStore()
+const audio = useDetectiveAudio()
+const audioSettingsOpen = ref(false)
 
 // Lobby & error/notice states
 const joinCodeInput = ref('')
@@ -14,13 +18,12 @@ let toastTimer = null
 
 // Screen flow: 'duty' (Vào ca trực) -> 'call' (Cuộc gọi báo án) -> 'board' (Bảng ghim điều tra)
 const introStep = ref('duty') // 'duty' | 'call' | 'board'
-const soundEnabled = ref(false)
-const soundVolume = ref(0.75)
 const currentClock = ref('')
 const selectedChapterOrder = ref(1)
 const activeQuestionCode = ref('')
 const revealedHints = ref([])
 const hintExpanded = ref(false)
+const selectedConfrontAngles = ref([])
 
 // Corkboard Viewport (Pan & Zoom)
 const viewportRef = ref(null)
@@ -112,34 +115,15 @@ function saveRoomUiState() {
   } catch {}
 }
 
-function playDeskPhoneTone() {
-  if (!soundEnabled.value) return
-  try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext
-    if (!AudioCtx) return
-    const ctx = new AudioCtx()
-    const vol = Math.max(0.02, Math.min(0.25, soundVolume.value * 0.14))
-    ;[0, 0.22].forEach(delay => {
-      const osc = ctx.createOscillator()
-      const gain = ctx.createGain()
-      osc.type = 'sine'
-      osc.frequency.setValueAtTime(delay === 0 ? 440 : 480, ctx.currentTime + delay)
-      gain.gain.setValueAtTime(vol, ctx.currentTime + delay)
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + delay + 0.16)
-      osc.connect(gain)
-      gain.connect(ctx.destination)
-      osc.start(ctx.currentTime + delay)
-      osc.stop(ctx.currentTime + delay + 0.17)
-    })
-  } catch {}
-}
-
 function startDutyCall() {
+  audio.unlock()
   introStep.value = 'call'
-  playDeskPhoneTone()
+  audio.playSfx('phone_ring')
 }
 
 function enterCorkboard() {
+  audio.unlock()
+  audio.playSfx('folder_unseal')
   introStep.value = 'board'
   try {
     localStorage.setItem(storageKey('intro_done'), '1')
@@ -147,10 +131,40 @@ function enterCorkboard() {
   resetBoardView()
 }
 
+let roomNotifySnapshot = null
+
+function syncAudioZone() {
+  const room = store.activeRoom
+  if (!room) {
+    audio.setZone(audio.AUDIO_ZONES.HOME)
+    return
+  }
+  const summary = room.caseDetail?.summary || null
+  if (introStep.value === 'duty' || introStep.value === 'call') {
+    audio.setZone(audio.AUDIO_ZONES.BRIEFING, summary)
+    return
+  }
+  if (openedDocCode.value) {
+    audio.setZone(audio.AUDIO_ZONES.READING, summary)
+    return
+  }
+  if (activeDrawer.value === 'submit') {
+    if (room.confrontation && submitSubTab.value === 'confront') {
+      audio.setZone(audio.AUDIO_ZONES.ENDING, summary)
+    } else {
+      audio.setZone(audio.AUDIO_ZONES.CONFRONTATION, summary)
+    }
+    return
+  }
+  audio.setZone(audio.AUDIO_ZONES.INVESTIGATION, summary)
+}
+
 onMounted(() => {
+  audio.loadSettingsForPlayer(store.playerKey)
   updateClockString()
   clockTimer = setInterval(updateClockString, 15000)
   store.fetchPublishedCases()
+  syncAudioZone()
   pollTimer = setInterval(() => {
     if (store.activeRoom) {
       store.refreshRoom().catch(() => {})
@@ -162,7 +176,57 @@ onUnmounted(() => {
   if (pollTimer) clearInterval(pollTimer)
   if (clockTimer) clearInterval(clockTimer)
   if (toastTimer) clearTimeout(toastTimer)
+  audio.stopAllBackground()
 })
+
+watch(
+  [
+    () => store.activeRoom?.roomCode,
+    introStep,
+    openedDocCode,
+    activeDrawer,
+    submitSubTab,
+    () => store.activeRoom?.confrontation?.id
+  ],
+  () => {
+    syncAudioZone()
+  }
+)
+
+watch(
+  () => store.activeRoom,
+  room => {
+    if (!room) {
+      roomNotifySnapshot = null
+      return
+    }
+    const snap = {
+      roomCode: room.roomCode,
+      players: room.players?.length || 0,
+      docs: visibleDocuments.value.length,
+      chapter: room.currentChapterOrder || 1,
+      consensusCount: (room.teamDecisions || []).filter(d => d.consensusReached).length,
+      hasConfrontation: Boolean(room.confrontation)
+    }
+    if (!roomNotifySnapshot || roomNotifySnapshot.roomCode !== snap.roomCode) {
+      roomNotifySnapshot = snap
+      return
+    }
+    if (snap.hasConfrontation && !roomNotifySnapshot.hasConfrontation) {
+      audio.playSfx('case_complete')
+    } else if (snap.chapter > roomNotifySnapshot.chapter) {
+      audio.playSfx('chapter_unlock')
+    } else if (snap.docs > roomNotifySnapshot.docs) {
+      audio.playSfx('doc_new')
+    } else if (snap.consensusCount > roomNotifySnapshot.consensusCount) {
+      audio.playSfx('team_consensus')
+    } else if (snap.players > roomNotifySnapshot.players) {
+      audio.playSfx('player_join')
+    }
+    roomNotifySnapshot = snap
+  },
+  { deep: true }
+)
 
 watch(
   () => store.activeRoom?.roomCode,
@@ -491,16 +555,23 @@ function unsealFolder(group) {
     unsealedFolders.value = [...unsealedFolders.value, group.key]
     ensureDefaultPositions()
     saveRoomUiState()
+    audio.playSfx('folder_unseal')
     showToast(`Đã bóc ${group.title}: ${group.docs.length} tài liệu.`)
   }
 }
 
 function openDocumentModal(doc) {
   openedDocCode.value = doc.docCode
+  audio.playSfx('doc_open')
   if (!viewedDocs.value.includes(doc.docCode)) {
     viewedDocs.value = [...viewedDocs.value, doc.docCode]
     saveRoomUiState()
   }
+}
+
+function closeDocumentModal() {
+  openedDocCode.value = null
+  audio.playSfx('doc_close')
 }
 
 // Card Dragging & Clicking
@@ -563,12 +634,14 @@ function onWindowPointerUp() {
     draggingCard.value = null
     if (dc.moved) {
       saveRoomUiState()
+      audio.playSfx('evidence_pin')
     } else {
       if (dc.cardId.startsWith('DOC:')) {
         const doc = visibleDocuments.value.find(d => `DOC:${d.docCode}` === dc.cardId)
         if (doc) openDocumentModal(doc)
       } else if (dc.cardId.startsWith('CHAR:')) {
         openedCharCode.value = dc.cardId.slice(5)
+        audio.playSfx('modal_open')
       }
     }
   }
@@ -605,6 +678,7 @@ function onPushpinClick(e, cardId) {
   if (!exists) {
     redStrings.value = [...redStrings.value, { id: `${from}__${to}`, from, to }]
     saveRoomUiState()
+    audio.playSfx('string_link')
     showToast('Đã nối dây chỉ đỏ giữa 2 manh mối.')
   }
   connectingFrom.value = null
@@ -613,6 +687,7 @@ function onPushpinClick(e, cardId) {
 function removeRedString(id) {
   redStrings.value = redStrings.value.filter(s => s.id !== id)
   saveRoomUiState()
+  audio.playSfx('ui_click')
 }
 
 function pinPoint(cardId) {
@@ -690,6 +765,7 @@ async function submitHighlight() {
     })
     hlForm.value.quoteText = ''
     hlForm.value.noteText = ''
+    audio.playSfx('doc_highlight')
     showToast('Đã lưu Highlight.')
   } catch (e) {
     errMsg.value = e.message
@@ -701,6 +777,7 @@ async function submitNote() {
   try {
     await store.addTeamNote(noteForm.value)
     noteForm.value = { title: '', content: '', linkedDocCode: '', linkedHypothesisCode: '' }
+    audio.playSfx('note_create')
     showToast('Đã đăng ghi chú cho cả đội.')
   } catch (e) {
     errMsg.value = e.message
@@ -711,7 +788,7 @@ async function proposeOrAgree(q, customAnswer = null) {
   errMsg.value = ''
   const answer = customAnswer !== null ? customAnswer : (decisionInputs.value[q.questionCode] || '')
   if (!answer.trim()) {
-    errMsg.value = 'Hãy nhập hoặc chọn đáp án trước khi thống nhất.'
+    errMsg.value = 'Hãy chọn một phương án trước khi thống nhất.'
     return
   }
   try {
@@ -720,16 +797,120 @@ async function proposeOrAgree(q, customAnswer = null) {
       questionCode: q.questionCode,
       selectedAnswer: answer
     })
+    audio.playSfx('submit_conclusion')
     showToast('Đã ghi nhận lựa chọn đồng thuận của đội.')
   } catch (e) {
     errMsg.value = e.message
   }
 }
 
+const confrontationAngles = computed(() => {
+  const suspect = charByCode(confrontForm.value.accusedCharCode)
+  const suspectName = suspect ? suspect.name : 'nghi phạm đã chọn'
+  const selectedDocObjs = (store.activeRoom?.documents || []).filter(d =>
+    confrontForm.value.supportingEvidenceCodes.includes(d.docCode)
+  )
+  const docSummary = selectedDocObjs.length
+    ? selectedDocObjs.map(d => `${d.docCode} (${d.title})`).join(', ')
+    : 'các biên bản đã đính kèm'
+  const isSerialCase = store.activeRoom?.caseDetail?.summary?.caseCode === 'CKAT-SA-01'
+
+  if (isSerialCase) {
+    return [
+      {
+        id: 'alibi-cctv',
+        title: `Bẻ gãy ngoại phạm của ${suspectName} bằng mốc camera & giao thông`,
+        desc: `Đặt dữ liệu trích xuất ra vào, nhật ký di chuyển và lịch trình đêm mưa đối chất trực tiếp khiến ${suspectName} không thể chối cãi thời điểm có mặt tại tầng 4.`,
+        summaryText: `[Phá ngoại phạm] Dùng dữ liệu camera và nhật ký di chuyển chứng minh ${suspectName} có mặt tại hiện trường trong khung giờ gây án.`
+      },
+      {
+        id: 'physical-lighter',
+        title: 'Đối chất vật chứng hiện trường & dấu vết hóa chất / bật lửa xanh',
+        desc: `Trình ${docSummary} để buộc ${suspectName} giải thích sự trùng khớp dấu vết vật lý để lại cạnh cả 3 thi thể.`,
+        summaryText: `[Vật chứng hiện trường] Viện dẫn ${docSummary} chỉ rõ dấu vết vật lý lặp lại qua 3 đêm mưa gắn trực tiếp với ${suspectName}.`
+      },
+      {
+        id: 'poison-origin',
+        title: 'Truy nguyên nguồn chất độc Aconitine & cách thức tiếp cận nạn nhân',
+        desc: `Chứng minh quy trình pha chế hoặc tiếp xúc với chất độc tim mạch trong toa giả / đồ uống để khóa chặt đường lùi của nghi phạm.`,
+        summaryText: `[Cơ chế gây án] Khẳng định phương thức đầu độc Aconitine qua đồ uống/vật dụng quen thuộc xuất phát từ nguồn của ${suspectName}.`
+      },
+      {
+        id: 'witness-trap',
+        title: 'Vạch trần lời khai quanh co & động cơ trả thù liên hoàn',
+        desc: `Đặt chéo biên bản ghi lời khai của nhân chứng với phản ứng mâu thuẫn của ${suspectName} để buộc đối tượng thừa nhận động cơ.`,
+        summaryText: `[Mâu thuẫn lời khai] Đối chiếu lời khai nhân chứng và mối liên hệ chung giữa 3 nạn nhân khiến ${suspectName} phải nhận tội.`
+      }
+    ]
+  }
+
+  return [
+    {
+      id: 'alibi-break',
+      title: `Đối chất mốc thời gian & phá vỡ lời khai ngoại phạm của ${suspectName}`,
+      desc: suspect?.alibiSummary
+        ? `Dùng ${docSummary} đối chiếu trực tiếp với lời khai "${suspect.alibiSummary}" để chỉ ra khoảng trống thời gian không thể giải thích.`
+        : `Dùng mốc thời gian trong ${docSummary} chứng minh ${suspectName} có đủ điều kiện tiếp cận hiện trường.`,
+      summaryText: `[Phá ngoại phạm] Đối chiếu mốc thời gian qua ${docSummary} để bác bỏ ngoại phạm của ${suspectName}.`
+    },
+    {
+      id: 'evidence-link',
+      title: 'Trình vật chứng trực tiếp & kết quả giám định hiện trường',
+      desc: `Đưa ra ${docSummary} làm bằng chứng vật lý buộc ${suspectName} giải thích nguồn gốc dấu vết liên quan.`,
+      summaryText: `[Vật chứng trực tiếp] Trình ${docSummary} chứng minh dấu vết hiện trường thuộc về ${suspectName}.`
+    },
+    {
+      id: 'witness-contradiction',
+      title: 'Ép cung bằng mâu thuẫn giữa lời khai & dữ liệu đối soát',
+      desc: `Chất vấn ${suspectName} về điểm bất nhất giữa lời khai cá nhân với lời khai nhân chứng và dữ liệu điện tử/tài chính.`,
+      summaryText: `[Vạch trần mâu thuẫn] Chỉ ra điểm bất nhất trong lời khai khiến ${suspectName} không thể tiếp tục che giấu.`
+    },
+    {
+      id: 'motive-closure',
+      title: 'Chốt động cơ gây án & vai trò chủ mưu trong chuỗi sự việc',
+      desc: `Tổng hợp động cơ xung đột và lợi ích trực tiếp để buộc ${suspectName} thừa nhận toàn bộ trách nhiệm.`,
+      summaryText: `[Chốt động cơ] Chứng minh động cơ và vai trò chủ mưu của ${suspectName} dựa trên ${docSummary}.`
+    }
+  ]
+})
+
+function buildReasoningFromAngles(angleIds) {
+  const map = new Map(confrontationAngles.value.map(a => [a.id, a.summaryText]))
+  const chosenLines = angleIds.map(id => map.get(id)).filter(Boolean)
+  const suspect = charByCode(confrontForm.value.accusedCharCode)
+  const docCodes = confrontForm.value.supportingEvidenceCodes.join(', ') || 'Chưa đính kèm tài liệu'
+  if (!chosenLines.length) return ''
+  return `${chosenLines.join(' ')} (Đối tượng bị buộc tội: ${suspect?.name || confrontForm.value.accusedCharCode}; Bằng chứng trình bày: ${docCodes})`
+}
+
+function toggleConfrontAngle(angleId) {
+  audio.playSfx('ui_click')
+  const cur = selectedConfrontAngles.value
+  selectedConfrontAngles.value = cur.includes(angleId)
+    ? cur.filter(id => id !== angleId)
+    : [...cur, angleId]
+  confrontForm.value.reasoningSummary = buildReasoningFromAngles(selectedConfrontAngles.value)
+}
+
+watch(
+  [() => confrontForm.value.accusedCharCode, () => confrontForm.value.supportingEvidenceCodes.join(',')],
+  () => {
+    if (selectedConfrontAngles.value.length) {
+      confrontForm.value.reasoningSummary = buildReasoningFromAngles(selectedConfrontAngles.value)
+    }
+  }
+)
+
 async function commitConfrontation() {
   errMsg.value = ''
+  if (!selectedConfrontAngles.value.length) {
+    errMsg.value = 'Hãy chọn ít nhất 1 tình huống lập luận bằng chứng để buộc nghi phạm nhận tội.'
+    return
+  }
+  confrontForm.value.reasoningSummary = buildReasoningFromAngles(selectedConfrontAngles.value)
   try {
     const res = await store.submitConfrontation(confrontForm.value)
+    audio.playSfx('verdict_reveal')
     showToast(`Kết thúc điều tra: ${res.endingTitle} (Điểm đội: ${res.teamScore}/100)`)
   } catch (e) {
     errMsg.value = e.message
@@ -741,6 +922,7 @@ async function handleAdvanceChapter() {
   try {
     await store.advanceChapter()
     selectedChapterOrder.value = store.activeRoom.currentChapterOrder
+    audio.playSfx('chapter_complete')
     showToast(`Đã mở Chặng ${store.activeRoom.currentChapterOrder}. Hãy kiểm tra hồ sơ chưa mở!`)
   } catch (e) {
     errMsg.value = e.message
@@ -766,6 +948,7 @@ function optionLetter(idx) {
 }
 
 function openSubmitOverlay() {
+  audio.playSfx('modal_open')
   activeDrawer.value = 'submit'
   submitSubTab.value = store.activeRoom?.confrontation ? 'confront' : 'questions'
   const q = activeInterrogationQuestion.value
@@ -780,6 +963,7 @@ function openSubmitOverlay() {
 }
 
 function selectMissionQuestion(q) {
+  audio.playSfx('tab_switch')
   activeQuestionCode.value = q.questionCode
   const existing = decisionFor(q.questionCode)
   if (existing && !decisionInputs.value[q.questionCode]) {
@@ -789,6 +973,7 @@ function selectMissionQuestion(q) {
 }
 
 function selectChoiceOption(q, opt) {
+  audio.playSfx('ui_click')
   decisionInputs.value = {
     ...decisionInputs.value,
     [q.questionCode]: opt
@@ -810,7 +995,10 @@ function toggleHintForActiveQ(q) {
   if (!revealedHints.value.includes(q.questionCode)) {
     revealedHints.value = [...revealedHints.value, q.questionCode]
     saveRoomUiState()
+    audio.playSfx('clue_reveal')
     showToast('Đã mở manh mối nghiệp vụ (-100 điểm hồ sơ).')
+  } else {
+    audio.playSfx('ui_click')
   }
   hintExpanded.value = !hintExpanded.value
 }
@@ -889,8 +1077,11 @@ function playerNameByKey(pKey) {
         </div>
 
         <div class="d-flex align-items-center gap-2 flex-wrap">
-          <input v-model="nameInput" class="ckat-input" style="width:160px;" placeholder="Tên điều tra viên" @change="store.setDisplayName(nameInput)">
-          <button class="ckat-btn" :disabled="store.loading" @click="store.fetchPublishedCases()">↻ Làm mới</button>
+          <input v-model="nameInput" class="ckat-input" style="width:160px;" placeholder="Tên điều tra viên" @change="store.setDisplayName(nameInput); audio.playSfx('ui_click')">
+          <button class="ckat-btn" @click="audioSettingsOpen = true; audio.playSfx('modal_open')">
+            {{ audio.settings.value.muted ? '🔇 Âm thanh: Tắt' : '🔊 Âm thanh' }}
+          </button>
+          <button class="ckat-btn" :disabled="store.loading" @click="audio.playSfx('ui_click'); store.fetchPublishedCases()">↻ Làm mới</button>
         </div>
       </header>
 
@@ -949,13 +1140,22 @@ function playerNameByKey(pKey) {
       <div class="ckat-intro-scrim"></div>
 
       <div class="ckat-intro-topbar">
-        <button class="ckat-btn" @click="store.leaveRoom()">← Rời phòng</button>
+        <button class="ckat-btn" @click="audio.playSfx('ui_click'); store.leaveRoom()">← Rời phòng</button>
         <div class="d-flex align-items-center gap-2">
           <div class="ckat-call-vol">
-            <button class="ckat-btn" style="padding:2px 8px;border:none;background:transparent;" @click="soundEnabled = !soundEnabled">
-              {{ soundEnabled ? 'ÂM THANH: BẬT' : 'ÂM THANH: TẮT' }}
+            <button class="ckat-btn" style="padding:2px 8px;border:none;background:transparent;" @click="audio.toggleMute(); audio.playSfx('ui_click')">
+              {{ audio.settings.value.muted ? 'ÂM THANH: TẮT' : 'ÂM THANH: BẬT' }}
             </button>
-            <input v-model.number="soundVolume" type="range" min="0" max="1" step="0.05" class="ckat-call-slider">
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              class="ckat-call-slider"
+              :value="audio.settings.value.masterVolume"
+              @input="audio.updateSetting({ masterVolume: parseFloat($event.target.value), muted: false })"
+            >
+            <button class="ckat-btn" style="padding:2px 6px;border:none;background:transparent;" title="Cài đặt âm thanh chi tiết" @click="audioSettingsOpen = true; audio.playSfx('modal_open')">⚙</button>
           </div>
           <button class="ckat-btn" @click="enterCorkboard">BỎ QUA →</button>
         </div>
@@ -990,13 +1190,22 @@ function playerNameByKey(pKey) {
       <div class="ckat-call-scrim"></div>
 
       <div class="ckat-intro-topbar">
-        <button class="ckat-btn" @click="introStep = 'duty'">← Quay lại bàn trực</button>
+        <button class="ckat-btn" @click="audio.playSfx('ui_click'); introStep = 'duty'">← Quay lại bàn trực</button>
         <div class="d-flex align-items-center gap-2">
           <div class="ckat-call-vol">
-            <button class="ckat-btn" style="padding:2px 8px;border:none;background:transparent;" @click="soundEnabled = !soundEnabled; if (soundEnabled) playDeskPhoneTone()">
-              {{ soundEnabled ? 'ÂM THANH: BẬT' : 'ÂM THANH: TẮT' }}
+            <button class="ckat-btn" style="padding:2px 8px;border:none;background:transparent;" @click="audio.toggleMute(); if (!audio.settings.value.muted) audio.playSfx('phone_ring')">
+              {{ audio.settings.value.muted ? 'ÂM THANH: TẮT' : 'ÂM THANH: BẬT' }}
             </button>
-            <input v-model.number="soundVolume" type="range" min="0" max="1" step="0.05" class="ckat-call-slider">
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              class="ckat-call-slider"
+              :value="audio.settings.value.masterVolume"
+              @input="audio.updateSetting({ masterVolume: parseFloat($event.target.value), muted: false })"
+            >
+            <button class="ckat-btn" style="padding:2px 6px;border:none;background:transparent;" title="Cài đặt âm thanh chi tiết" @click="audioSettingsOpen = true; audio.playSfx('modal_open')">⚙</button>
           </div>
           <button class="ckat-btn" @click="enterCorkboard">BỎ QUA</button>
         </div>
@@ -1049,13 +1258,16 @@ function playerNameByKey(pKey) {
           <div class="ckat-score-box">
             ĐIỂM ĐỘI<strong>{{ teamScore }}</strong>
           </div>
-          <button class="ckat-btn" @click="activeDrawer = activeDrawer === 'boardInfo' ? '' : 'boardInfo'">
+          <button class="ckat-btn" title="Cài đặt âm thanh" @click="audioSettingsOpen = true; audio.playSfx('modal_open')">
+            {{ audio.settings.value.muted ? '🔇' : '🔊' }}
+          </button>
+          <button class="ckat-btn" @click="audio.playSfx(activeDrawer === 'boardInfo' ? 'modal_close' : 'modal_open'); activeDrawer = activeDrawer === 'boardInfo' ? '' : 'boardInfo'">
             🕸 Nghi phạm & Giả thuyết
           </button>
-          <button class="ckat-btn" @click="activeDrawer = activeDrawer === 'teamNotes' ? '' : 'teamNotes'">
+          <button class="ckat-btn" @click="audio.playSfx(activeDrawer === 'teamNotes' ? 'modal_close' : 'modal_open'); activeDrawer = activeDrawer === 'teamNotes' ? '' : 'teamNotes'">
             💬 Ghi chú đội ({{ store.activeRoom.teamNotes.length }})
           </button>
-          <button class="ckat-btn" title="Cài đặt phòng" @click="activeDrawer = activeDrawer === 'settings' ? '' : 'settings'">
+          <button class="ckat-btn" title="Cài đặt phòng" @click="audio.playSfx(activeDrawer === 'settings' ? 'modal_close' : 'modal_open'); activeDrawer = activeDrawer === 'settings' ? '' : 'settings'">
             ⚙
           </button>
         </div>
@@ -1558,19 +1770,28 @@ function playerNameByKey(pKey) {
             </div>
           </div>
 
-          <!-- 4. Team Indictment Narrative -->
+          <!-- 4. Situational Evidence-Driven Pressure Selection (No Free-Text Essay) -->
           <div>
-            <div style="font-size:11px;letter-spacing:0.12em;text-transform:uppercase;color:#d6c8b8;margin-bottom:6px;font-weight:700;">
-              4. LẬP LUẬN KẾT ÁN GỬI THƯỢNG ÚY KHOA *
+            <div style="font-size:11px;letter-spacing:0.12em;text-transform:uppercase;color:#d6c8b8;margin-bottom:8px;font-weight:700;">
+              4. CHỌN TÌNH HUỐNG LẬP LUẬN BUỘC NGHI PHẠM NHẬN TỘI * ({{ selectedConfrontAngles.length }} đã chọn)
             </div>
-            <textarea
-              v-model="confrontForm.reasoningSummary"
-              rows="3"
-              class="ckat-textarea"
-              required
-              style="background:rgba(24,19,15,0.92);border-color:#4b3c31;color:#f3ede2;"
-              placeholder="Trình bày động cơ, phương thức gây án, mâu thuẫn trong lời khai và chuỗi bằng chứng..."
-            ></textarea>
+            <div class="d-flex flex-column gap-2">
+              <button
+                v-for="(angle, idx) in confrontationAngles"
+                :key="angle.id"
+                type="button"
+                class="ckat-choice-card"
+                :class="{ selected: selectedConfrontAngles.includes(angle.id) }"
+                @click="toggleConfrontAngle(angle.id)"
+              >
+                <span class="ckat-choice-letter">{{ optionLetter(idx) }}</span>
+                <div class="flex-1">
+                  <div style="font-size:13.5px;font-weight:700;color:#f4efe6;">{{ angle.title }}</div>
+                  <div style="font-size:12px;color:#b5a99c;margin-top:3px;line-height:1.45;">{{ angle.desc }}</div>
+                </div>
+                <span v-if="selectedConfrontAngles.includes(angle.id)" class="ckat-choice-team-pill">✓ ĐÃ CHỌN</span>
+              </button>
+            </div>
           </div>
 
           <div class="text-center">
@@ -1578,7 +1799,7 @@ function playerNameByKey(pKey) {
               type="submit"
               class="ckat-send-khoa-btn ready"
               style="min-width:300px;"
-              :disabled="!confrontForm.accusedCharCode"
+              :disabled="!confrontForm.accusedCharCode || !selectedConfrontAngles.length"
             >
               ⚖ KÝ LỆNH ĐỐI CHẤT &amp; MỞ KẾT THÚC VỤ ÁN
             </button>
@@ -1588,7 +1809,7 @@ function playerNameByKey(pKey) {
     </div>
 
     <!-- MODAL: OFFICIAL DOCUMENT PAPER & HIGHLIGHTS -->
-    <div v-if="activeDocObject" class="ckat-modal-backdrop" @click.self="openedDocCode = null">
+    <div v-if="activeDocObject" class="ckat-modal-backdrop" @click.self="closeDocumentModal">
       <div class="ckat-modal-card ckat-paper-modal">
         <div class="d-flex justify-content-between align-items-start mb-3 gap-2">
           <div>
@@ -1599,7 +1820,7 @@ function playerNameByKey(pKey) {
               {{ activeDocObject.docCode }} · {{ getDocTypeMeta(activeDocObject.docType).folderTitle }} · MỞ TỪ HỒ SƠ VỤ ÁN
             </div>
           </div>
-          <button class="ckat-btn" @click="openedDocCode = null">✕ Đóng</button>
+          <button class="ckat-btn" @click="closeDocumentModal">✕ Đóng</button>
         </div>
 
         <div class="row g-3 align-items-start">
@@ -1816,19 +2037,22 @@ function playerNameByKey(pKey) {
     </div>
 
     <!-- MODAL: SETTINGS -->
-    <div v-if="activeDrawer === 'settings'" class="ckat-modal-backdrop" @click.self="activeDrawer = ''">
+    <div v-if="activeDrawer === 'settings'" class="ckat-modal-backdrop" @click.self="activeDrawer = ''; audio.playSfx('modal_close')">
       <div class="ckat-modal-card" style="max-width:440px;">
         <div class="d-flex justify-content-between align-items-center mb-3">
           <h4 class="m-0">Tùy chọn phòng điều tra</h4>
-          <button class="ckat-btn" @click="activeDrawer = ''">✕</button>
+          <button class="ckat-btn" @click="activeDrawer = ''; audio.playSfx('modal_close')">✕</button>
         </div>
         <div class="d-flex flex-column gap-2">
-          <button class="ckat-btn" @click="tidyBoardLayout(); activeDrawer = ''">↺ Xếp gọn lại bảng ghim</button>
-          <button class="ckat-btn" @click="introStep = 'duty'; activeDrawer = ''">👁 Xem lại màn hình Vào ca trực</button>
+          <button class="ckat-btn" @click="audioSettingsOpen = true; activeDrawer = ''; audio.playSfx('modal_open')">🔊 Cài đặt âm thanh &amp; nhạc nền</button>
+          <button class="ckat-btn" @click="tidyBoardLayout(); activeDrawer = ''; audio.playSfx('ui_click')">↺ Xếp gọn lại bảng ghim</button>
+          <button class="ckat-btn" @click="introStep = 'duty'; activeDrawer = ''; audio.playSfx('ui_click')">👁 Xem lại màn hình Vào ca trực</button>
           <button class="ckat-btn" @click="startDutyCall(); activeDrawer = ''">📞 Nghe lại cuộc gọi báo án</button>
-          <button class="ckat-btn ckat-btn-crimson" @click="activeDrawer = ''; store.leaveRoom()">← Rời phòng về sảnh</button>
+          <button class="ckat-btn ckat-btn-crimson" @click="activeDrawer = ''; audio.playSfx('modal_close'); store.leaveRoom()">← Rời phòng về sảnh</button>
         </div>
       </div>
     </div>
+
+    <DetectiveAudioSettings :open="audioSettingsOpen" @close="audioSettingsOpen = false" />
   </div>
 </template>

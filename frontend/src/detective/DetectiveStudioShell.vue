@@ -1,7 +1,9 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useDetectiveAuthStore } from './stores/useDetectiveAuthStore.js'
 import { useCaseStudioStore } from './stores/useCaseStudioStore.js'
+import { useDetectiveAudio } from './audio/AudioManager.js'
+import DetectiveAudioSettings from './audio/DetectiveAudioSettings.vue'
 import CaseStoryBuilderView from './CaseStoryBuilderView.vue'
 import EvidenceGraphView from './EvidenceGraphView.vue'
 import ResearchCenterView from './ResearchCenterView.vue'
@@ -14,6 +16,8 @@ import './detective.css'
 
 const auth = useDetectiveAuthStore()
 const studio = useCaseStudioStore()
+const audio = useDetectiveAudio()
+const audioSettingsOpen = ref(false)
 
 const activeSection = ref('dashboard')
 const loginIdentifier = ref('')
@@ -83,9 +87,17 @@ const difficultyRows = computed(() => {
 
 onMounted(async () => {
   const ok = await auth.restoreSession()
+  if (ok && auth.user?.username) {
+    audio.loadSettingsForPlayer(`studio_${auth.user.username}`)
+  }
+  audio.setZone(audio.AUDIO_ZONES.LOBBY)
   if (ok && auth.isStudioMember) {
     await Promise.all([studio.fetchDashboard(), studio.fetchCases()])
   }
+})
+
+onUnmounted(() => {
+  audio.stopAllBackground()
 })
 
 async function handleLogin() {
@@ -190,10 +202,13 @@ function formatTime(iso) {
       </div>
 
       <div class="d-flex align-items-center gap-2 flex-wrap">
+        <button class="ckat-btn" title="Cài đặt âm thanh" @click="audioSettingsOpen = true; audio.playSfx('modal_open')">
+          {{ audio.settings.value.muted ? '🔇 Âm thanh' : '🔊 Âm thanh' }}
+        </button>
         <span class="ckat-badge crimson">Blind Developer Mode: ON</span>
         <template v-if="auth.isAuthenticated">
           <span class="ckat-badge">{{ auth.user.displayName }} · {{ auth.user.role }}</span>
-          <button class="ckat-btn" @click="auth.logout()">Đăng xuất Studio</button>
+          <button class="ckat-btn" @click="audio.playSfx('ui_click'); auth.logout()">Đăng xuất Studio</button>
         </template>
       </div>
     </header>
@@ -239,7 +254,7 @@ function formatTime(iso) {
           :key="item.id"
           class="ckat-nav-btn"
           :class="{ active: activeSection === item.id }"
-          @click="activeSection = item.id"
+          @click="activeSection = item.id; audio.playSfx('tab_switch')"
         >
           <span>{{ item.label }}</span>
           <span class="ckat-phase-tag">{{ item.phase }}</span>
@@ -694,5 +709,7 @@ function formatTime(iso) {
         </section>
       </main>
     </div>
+
+    <DetectiveAudioSettings :open="audioSettingsOpen" @close="audioSettingsOpen = false" />
   </div>
 </template>
