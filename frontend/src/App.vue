@@ -7,7 +7,6 @@ import VoteSelection from './VoteSelection.vue'
 import ArenaMatchCard from './ArenaMatchCard.vue'
 import MusicManager from './MusicManager.vue'
 import MusicQuizArena from './MusicQuizArena.vue'
-import AnimeQuizApp from './components/quiz/AnimeQuizApp.vue'
 import { globalVolume, isMuted, setGlobalVolume, toggleGlobalMute, playTestChime } from './soundManager.js'
 import { selectedVoteSong, isVotingOpen, canChangeVote } from './voteState.js'
 import { getChampionship, createCoronationTracker } from './championship.js'
@@ -28,7 +27,6 @@ watch([() => tournament.value?.id, () => championship.value.resultKey], ([id, ke
 function isChampion(song) { return song?.id != null && championship.value.champion?.id === song.id }
 const selectedRound = ref(0)
 const page = ref('home')
-const appMode = ref('anime-quiz') // 'anime-quiz' | 'tournament'
 const viewMode = ref('tabs') // 'tabs' | 'tree'
 const loading = ref(false)
 const error = ref('')
@@ -1578,10 +1576,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <AnimeQuizApp v-if="appMode === 'anime-quiz'" @open-legacy-tournament="appMode = 'tournament'" />
-  <template v-else>
   <header class="topbar">
-    <button class="btn mini-btn" @click="appMode = 'anime-quiz'" title="Return to Anime Music Quiz">🎮 Anime Quiz</button>
     <button class="btn sidebar-toggle-btn" aria-controls="main-sidebar" :aria-expanded="!isSidebarCollapsed" :aria-label="isSidebarCollapsed ? 'Mở sidebar' : 'Thu gọn sidebar'" @click="isSidebarCollapsed = !isSidebarCollapsed" :title="isSidebarCollapsed ? 'Mở rộng thanh menu' : 'Thu gọn thanh menu để tiết kiệm diện tích'">
       {{ isSidebarCollapsed ? '☰' : '◀' }}
     </button>
@@ -2978,5 +2973,4 @@ onUnmounted(() => {
       </div>
     </div>
   </div>
-  </template>
 </template>
