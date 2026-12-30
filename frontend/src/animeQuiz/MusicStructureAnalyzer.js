@@ -41,11 +41,6 @@ export class MusicStructureAnalyzer {
     }
   }
 
-  /**
-   * Analyzes an accessible audio source URL via Web Audio API (`fetch` + `decodeAudioData`).
-   * If no accessible audio URL exists (e.g. YouTube-only song), returns an honest
-   * estimated/manual fallback without fabricating audio analysis.
-   */
   async analyzeSong(song, { force = false, fetchImpl = globalThis.fetch } = {}) {
     if (!song?.id) throw new Error('Song ID is required for analysis.')
 
@@ -53,7 +48,6 @@ export class MusicStructureAnalyzer {
       return this.getCachedAnalysis(song.id)
     }
 
-    // Determine if a legitimate, direct audio source is available for decoding
     const accessibleAudioUrl = this.#resolveAccessibleAudioUrl(song)
 
     if (!accessibleAudioUrl || typeof window === 'undefined' || (!window.AudioContext && !window.webkitAudioContext)) {
@@ -91,7 +85,7 @@ export class MusicStructureAnalyzer {
       }
     } catch (err) {
       const fallback = this.buildEstimatedFallback(song, {
-        reason: `Audio decoding unavailable (${err?.message || 'CORS or codec restriction'}). Using manual/estimated segment settings.`
+        reason: `Audio decoding unavailable (${err?.message || 'CORS or codec restriction'}). Using estimated/manual segment configuration.`
       })
       this.cache[song.id] = fallback
       this.#saveCache()
@@ -109,16 +103,11 @@ export class MusicStructureAnalyzer {
     return ''
   }
 
-  /**
-   * Pure PCM structure & quiz-suitability analyzer (works with browser AudioBuffer
-   * and synthetic PCM buffers in Node unit tests).
-   */
   analyzePcmBuffer(audioBuffer, { songId = '', sourceUrl = '', isShortPreview = false } = {}) {
     const sampleRate = audioBuffer.sampleRate || 44100
     const channelData = audioBuffer.getChannelData(0)
     const duration = audioBuffer.duration || (channelData.length / sampleRate)
 
-    // Compute 0.5-second energy + zero-crossing / spectral-change frames
     const frameSec = 0.5
     const samplesPerFrame = Math.max(256, Math.floor(sampleRate * frameSec))
     const frames = []
@@ -164,9 +153,8 @@ export class MusicStructureAnalyzer {
       novelty: f.fluxNorm / maxFlux
     }))
 
-    // Detect boundary points via sharp local energy / novelty transitions
     const boundaries = [0]
-    const minSegmentFrames = Math.max(6, Math.floor(4 / frameSec)) // >= 4s per section
+    const minSegmentFrames = Math.max(6, Math.floor(4 / frameSec))
     for (let i = minSegmentFrames; i < normalized.length - minSegmentFrames; i++) {
       const prevAvg = avgEnergy(normalized.slice(i - 4, i))
       const nextAvg = avgEnergy(normalized.slice(i, i + 4))
@@ -178,7 +166,6 @@ export class MusicStructureAnalyzer {
     }
     boundaries.push(normalized.length)
 
-    // Ensure at least 3 structural windows even on steady tracks
     if (boundaries.length <= 2 && duration >= 12) {
       const third = Math.floor(normalized.length / 3)
       boundaries.splice(1, 0, third, third * 2)
@@ -202,7 +189,6 @@ export class MusicStructureAnalyzer {
       const segBrightness = slice.reduce((a, x) => a + x.brightness, 0) / slice.length
       const relPos = startSec / Math.max(1, duration)
 
-      // Structural labeling (separated from quiz suitability)
       const section = classifySection({
         index: b,
         totalSegments: boundaries.length - 1,
@@ -213,10 +199,7 @@ export class MusicStructureAnalyzer {
         isShortPreview
       })
 
-      // Self-similarity check across other segments to detect repeated motifs
       const repetition = estimateRepetition(slice, normalized, startIdx)
-
-      // Quiz Suitability Evaluation
       const distinctiveness = Math.round(Math.min(100, (segVariance * 180 + segBrightness * 45 + (1 - Math.abs(segEnergy - 0.65)) * 25)))
       const informationScore = Math.round(Math.min(100, ((endSec - startSec) >= 6 ? 70 : 45) + segVariance * 90))
       const repetitionPenalty = Math.round(repetition * 35)
@@ -252,13 +235,14 @@ export class MusicStructureAnalyzer {
 
     const candidates = [...segments]
       .sort((a, b) => b.suitability.score - a.suitability.score)
-      .slice(0, 5)
+      .slice(0, 6)
       .map((seg) => ({
         label: `${seg.structure.section} (${formatSec(seg.structure.startSec)}–${formatSec(seg.structure.endSec)})`,
         section: seg.structure.section,
         clipStart: seg.structure.startSec,
-        clipDuration: Math.min(20, Math.max(5, seg.structure.durationSec)),
+        clipDuration: Math.min(30, Math.max(5, seg.structure.durationSec)),
         suitabilityScore: seg.suitability.score,
+        isEstimatedFallback: false,
         reason: seg.suitability.reason
       }))
 
@@ -267,7 +251,7 @@ export class MusicStructureAnalyzer {
       analysisMode: isShortPreview ? 'partial_preview_audio' : 'full_audio_pcm',
       isGenuineAudioAnalysis: true,
       note: isShortPreview
-        ? 'Analyzed 30s audio preview excerpt; full-song boundaries beyond preview are not present.'
+        ? 'Analyzed 30s audio preview excerpt; timestamps apply to that excerpt, not necessarily full YouTube video offsets.'
         : 'Analyzed accessible audio energy & spectral flux boundaries.',
       sourceUrl,
       durationSec: Math.round(duration),
@@ -278,12 +262,49 @@ export class MusicStructureAnalyzer {
   }
 
   /**
-   * Honest estimated/manual fallback when audio cannot be legitimately accessed/decoded.
+   * Honest estimated/manual fallback when full audio cannot be decoded.
+   * Includes non-zero estimated offset candidates (marked explicitly as estimated,
+   * never claiming AI/audio analysis) so songs without manual timestamps do not
+   * silently get stuck at 0:00 on every single question.
    */
   buildEstimatedFallback(song, { reason = 'Audio stream not directly accessible.' } = {}) {
-    const baseStart = Math.max(0, Number(song?.clipStart) || 0)
-    const baseDuration = Math.max(4, Math.min(30, Number(song?.clipDuration) || 20))
+    const manualStart = Math.max(0, Number(song?.clipStart) || 0)
+    const baseDuration = Math.max(5, Math.min(45, Number(song?.clipDuration) || 30))
     const section = song?.musicalSection || MUSICAL_SECTIONS.CHORUS
+
+    const candidates = []
+    if (manualStart > 0) {
+      candidates.push({
+        label: `Configured Clip (${formatSec(manualStart)}–${formatSec(manualStart + baseDuration)})`,
+        section,
+        clipStart: manualStart,
+        clipDuration: baseDuration,
+        suitabilityScore: 70,
+        isEstimatedFallback: false,
+        reason: 'Explicitly configured clip timestamp'
+      })
+    }
+
+    // Transparent estimated offset options when no manual non-zero start or PCM analysis exists
+    const estimatedOffsets = [
+      { start: 45, section: MUSICAL_SECTIONS.CHORUS, label: 'Estimated Mid-Track Offset A (0:45)' },
+      { start: 22, section: MUSICAL_SECTIONS.VERSE, label: 'Estimated Early-Track Offset B (0:22)' },
+      { start: 68, section: MUSICAL_SECTIONS.BRIDGE, label: 'Estimated Late-Track Offset C (1:08)' },
+      { start: 0, section: MUSICAL_SECTIONS.INTRO, label: 'Opening Offset (0:00)' }
+    ]
+
+    for (const est of estimatedOffsets) {
+      if (candidates.some((c) => Math.abs(c.clipStart - est.start) < 8)) continue
+      candidates.push({
+        label: `${est.label} — Estimated`,
+        section: est.section,
+        clipStart: est.start,
+        clipDuration: baseDuration,
+        suitabilityScore: est.start === 0 ? 52 : 62,
+        isEstimatedFallback: true,
+        reason: 'Estimated offset (not derived from raw audio analysis)'
+      })
+    }
 
     return {
       songId: song?.id || '',
@@ -292,37 +313,26 @@ export class MusicStructureAnalyzer {
       note: reason,
       durationSec: null,
       analyzedAt: new Date().toISOString(),
-      segments: [
-        {
-          id: 'manual-primary',
-          structure: {
-            section,
-            startSec: baseStart,
-            endSec: baseStart + baseDuration,
-            durationSec: baseDuration,
-            energyLevel: null,
-            confidenceLabel: 'Manual / Estimated (No Raw Audio Decoded)'
-          },
-          suitability: {
-            score: 60,
-            distinctiveness: null,
-            recognizability: null,
-            informationScore: null,
-            repetitionPenalty: null,
-            reason: 'Configured manually; adjust timestamps or multi-segment sequence directly.'
-          }
+      segments: candidates.map((c, idx) => ({
+        id: `fallback-${idx + 1}`,
+        structure: {
+          section: c.section,
+          startSec: c.clipStart,
+          endSec: c.clipStart + c.clipDuration,
+          durationSec: c.clipDuration,
+          energyLevel: null,
+          confidenceLabel: c.isEstimatedFallback ? 'Estimated Offset (No Audio Decoded)' : 'Configured Manual Timestamp'
+        },
+        suitability: {
+          score: c.suitabilityScore,
+          distinctiveness: null,
+          recognizability: null,
+          informationScore: null,
+          repetitionPenalty: null,
+          reason: c.reason
         }
-      ],
-      candidates: [
-        {
-          label: `Configured Clip (${formatSec(baseStart)}–${formatSec(baseStart + baseDuration)})`,
-          section,
-          clipStart: baseStart,
-          clipDuration: baseDuration,
-          suitabilityScore: 60,
-          reason: 'Manual / fallback timestamp configuration'
-        }
-      ]
+      })),
+      candidates
     }
   }
 }

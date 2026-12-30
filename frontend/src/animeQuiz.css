@@ -961,3 +961,60 @@
 .aq-root .aq-progress-cell.special {
   border-color: #38bdf8;
 }
+
+/* ============================================================================
+   HOTFIX STYLES — Anti-Leak Shield, Volume Bar, Thumbnails & Challenge Intro
+   ============================================================================ */
+
+.aq-root .aq-video-hover-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: transparent;
+}
+
+.aq-root .aq-challenge-intro-overlay {
+  z-index: 6;
+  background: radial-gradient(circle at center, rgba(46, 20, 96, 0.94), rgba(13, 9, 32, 0.97));
+}
+
+.aq-root .aq-challenge-spec {
+  font-size: 15px;
+  font-weight: 700;
+  color: #f8fafc;
+  margin: 6px 0 4px;
+}
+
+.aq-root .aq-challenge-bonus-note {
+  font-size: 13px;
+  font-weight: 800;
+  color: #fde047;
+  margin: 4px 0 0;
+}
+
+.aq-root .aq-external-player-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: rgba(20, 15, 50, 0.72);
+  border: 1px solid rgba(192, 132, 252, 0.24);
+}
+
+.aq-root .aq-vol-range {
+  width: 84px;
+  accent-color: #f43f8e;
+  cursor: pointer;
+}
+
+.aq-root .aq-thumb-sm {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: rgba(15, 11, 36, 0.8);
+}

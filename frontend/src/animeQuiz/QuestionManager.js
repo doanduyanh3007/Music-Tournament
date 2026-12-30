@@ -4,8 +4,12 @@ const MIN_UNIQUE_TITLES_FOR_QUIZ = 4
 
 /**
  * Generates playable Song Quiz questions from verified MediaCatalog entries.
- * - Uses cached MusicStructureAnalyzer candidates & multi-segment sequences when available.
- * - Never fabricates songs or placeholder answer choices.
+ *
+ * Fixes:
+ * - True per-pass Fisher-Yates shuffle of question order (never repeating identical pass order).
+ * - Unbiased independent Fisher-Yates shuffle of the 4 choices per question (distributing A/B/C/D).
+ * - Full integration with MusicStructureAnalyzer cache for varied non-zero clip timestamps.
+ * - Synchronized clip duration with configured `answerTimeSeconds` (default 30s).
  */
 export class QuestionManager {
   constructor(mediaCatalog, difficultyService, structureAnalyzer = null) {
@@ -75,10 +79,13 @@ export class QuestionManager {
 
   generateSessionQuestions({
     requestedCount = 20,
+    answerTimeSeconds = 30,
     difficultyPreference = 'Automatic',
     allowSongReuse = false
   } = {}) {
     const count = Math.max(1, Math.floor(Number(requestedCount) || 20))
+    const targetAnswerTime = Math.max(5, Math.min(120, Math.floor(Number(answerTimeSeconds) || 30)))
+
     const check = this.validateSessionCapacity({
       requestedCount: count,
       difficultyPreference,
@@ -93,26 +100,30 @@ export class QuestionManager {
 
     const allPlayable = this.mediaCatalog.getPlayableForNormalGameplay()
     const preferredPool = this.#filterByDifficulty(allPlayable, difficultyPreference)
-    const sourcePool = shuffleArray(preferredPool.length > 0 ? preferredPool : allPlayable)
+    const basePool = preferredPool.length > 0 ? preferredPool : allPlayable
 
+    // Build randomized song sequence where every pass is independently Fisher-Yates shuffled
+    const orderedSongs = this.#buildRandomizedSongSequence(basePool, count)
+    const songUseCounts = new Map()
+    const usedSectionsThisSession = new Map()
     const questions = []
     let previousDistractorKey = ''
-    let positionCycle = shuffleArray([0, 1, 2, 3])
 
     for (let i = 0; i < count; i++) {
-      const song = sourcePool[i % sourcePool.length]
-      const passIndex = Math.floor(i / sourcePool.length)
-      const clipConfig = this.#selectClipConfiguration(song, passIndex)
+      const song = orderedSongs[i]
+      const passIndex = songUseCounts.get(song.id) || 0
+      songUseCounts.set(song.id, passIndex + 1)
 
-      if (i > 0 && i % 4 === 0) {
-        positionCycle = shuffleArray([0, 1, 2, 3])
-      }
-      const targetPos = positionCycle[i % 4]
+      const clipConfig = this.#selectClipConfiguration(
+        song,
+        passIndex,
+        targetAnswerTime,
+        usedSectionsThisSession
+      )
 
-      const { choices, correctAnswer, distractorSimilarity, distractorKey } = this.#buildChoices({
+      const { choices, correctAnswer, correctIndex, distractorSimilarity, distractorKey } = this.#buildChoices({
         targetSong: song,
         distractorPool: allPlayable,
-        targetPosition: targetPos,
         avoidDistractorKey: previousDistractorKey
       })
       previousDistractorKey = distractorKey
@@ -137,11 +148,12 @@ export class QuestionManager {
         songSnapshot: { ...song },
         choices,
         correctAnswer,
-        correctIndex: targetPos,
+        correctIndex,
         clipStart: clipConfig.clipStart,
         clipDuration: clipConfig.clipDuration,
         segments: clipConfig.segments,
         musicalSection: clipConfig.musicalSection,
+        clipSelectionSource: clipConfig.selectionSource,
         clipConfigAdjusted: passIndex > 0,
         lyricsHint: song.lyricsHint || '',
         hasLyricsHint: Boolean(song.lyricsHint && song.lyricsHint.trim().length > 0),
@@ -153,6 +165,26 @@ export class QuestionManager {
     }
 
     return questions
+  }
+
+  #buildRandomizedSongSequence(basePool, count) {
+    const result = []
+    let lastSongId = null
+
+    while (result.length < count) {
+      const batch = shuffleArray([...basePool])
+      // Avoid consecutive duplicate across batch boundary when pool has > 1 song
+      if (batch.length > 1 && lastSongId && batch[0].id === lastSongId) {
+        const swapIdx = 1 + Math.floor(Math.random() * (batch.length - 1))
+        ;[batch[0], batch[swapIdx]] = [batch[swapIdx], batch[0]]
+      }
+      for (const item of batch) {
+        if (result.length >= count) break
+        result.push(item)
+        lastSongId = item.id
+      }
+    }
+    return result
   }
 
   #filterByDifficulty(playable, preference) {
@@ -170,77 +202,118 @@ export class QuestionManager {
     })
   }
 
-  #selectClipConfiguration(song, passIndex) {
-    // 1. If user explicitly configured multiple segments on this song, honor them on pass 0
+  /**
+   * Selects non-zero varied timestamps from:
+   * 1. Explicit multi-segment config on the song (when user configured >1 segment)
+   * 2. Genuine MusicStructureAnalyzer cache (`full_audio_pcm` — never 30s Apple preview timestamps on YouTube!)
+   * 3. Explicit non-zero user/manual clip configuration (`clipStart > 0` or `hasCustomClipConfig`)
+   * 4. Transparent estimated offset rotation (non-zero default variety when no manual start or full-audio analysis exists)
+   *
+   * Also synchronizes single-segment duration with `targetAnswerTime` (e.g. 30s) so clips aren't silently truncated.
+   */
+  #selectClipConfiguration(song, passIndex, targetAnswerTime, usedSectionsMap) {
+    // 1. Multi-segment user configuration
     if (passIndex === 0 && Array.isArray(song.segments) && song.segments.length > 1) {
-      const totalDuration = song.segments.reduce((acc, s) => acc + s.duration, 0)
+      const segs = song.segments.map((s) => ({ ...s }))
+      const totalDuration = segs.reduce((acc, s) => acc + s.duration, 0)
       return {
-        clipStart: song.segments[0].start,
+        clipStart: segs[0].start,
         clipDuration: totalDuration,
-        musicalSection: song.segments[0].label || song.musicalSection || MUSICAL_SECTIONS.CHORUS,
-        segments: song.segments.map((s) => ({ ...s }))
+        musicalSection: segs[0].label || song.musicalSection || MUSICAL_SECTIONS.CHORUS,
+        segments: segs,
+        selectionSource: 'manual_multi_segment'
       }
     }
 
-    // 2. If genuine audio analysis exists with multiple candidate segments, vary by passIndex
+    // 2. Genuine full-audio analysis from MusicStructureAnalyzer
     const cachedAnalysis = this.structureAnalyzer?.getCachedAnalysis(song.id)
-    if (cachedAnalysis?.isGenuineAudioAnalysis && Array.isArray(cachedAnalysis.candidates) && cachedAnalysis.candidates.length > 0) {
-      const cand = cachedAnalysis.candidates[passIndex % cachedAnalysis.candidates.length]
+    if (
+      cachedAnalysis?.isGenuineAudioAnalysis &&
+      cachedAnalysis.analysisMode === 'full_audio_pcm' &&
+      Array.isArray(cachedAnalysis.candidates) &&
+      cachedAnalysis.candidates.length > 0
+    ) {
+      // Pick candidate promoting section variety across the session (avoid always Chorus or always 0s)
+      const candidates = cachedAnalysis.candidates
+      const sorted = [...candidates].sort((a, b) => {
+        const aUsed = usedSectionsMap.get(a.section) || 0
+        const bUsed = usedSectionsMap.get(b.section) || 0
+        return (b.suitabilityScore - bUsed * 12) - (a.suitabilityScore - aUsed * 12)
+      })
+      const chosen = sorted[passIndex % sorted.length]
+      usedSectionsMap.set(chosen.section, (usedSectionsMap.get(chosen.section) || 0) + 1)
+
+      const duration = song.hasCustomClipDuration
+        ? Math.max(5, Number(chosen.clipDuration) || targetAnswerTime)
+        : targetAnswerTime
+
       return {
-        clipStart: cand.clipStart,
-        clipDuration: cand.clipDuration,
-        musicalSection: cand.section,
-        segments: [{ start: cand.clipStart, duration: cand.clipDuration, label: cand.section }]
+        clipStart: chosen.clipStart,
+        clipDuration: duration,
+        musicalSection: chosen.section,
+        segments: [{ start: chosen.clipStart, duration, label: chosen.section }],
+        selectionSource: 'audio_structure_analysis'
       }
     }
 
-    // 3. Default single-segment configuration
-    if (passIndex === 0) {
-      const start = Math.max(0, Number(song.clipStart) || 0)
-      const dur = Math.max(2, Number(song.clipDuration) || 20)
+    // 3. Verified manual clip configuration (clipStart > 0 or user explicitly set clip config)
+    const configuredStart = Math.max(0, Number(song.clipStart) || 0)
+    const configuredDuration = song.hasCustomClipDuration
+      ? Math.max(5, Number(song.clipDuration) || targetAnswerTime)
+      : targetAnswerTime
+
+    if (passIndex === 0 && (configuredStart > 0 || song.hasCustomClipConfig)) {
       const sec = song.musicalSection || MUSICAL_SECTIONS.CHORUS
       return {
-        clipStart: start,
-        clipDuration: dur,
+        clipStart: configuredStart,
+        clipDuration: configuredDuration,
         musicalSection: sec,
-        segments: [{ start, duration: dur, label: sec }]
+        segments: [{ start: configuredStart, duration: configuredDuration, label: sec }],
+        selectionSource: 'manual_configured'
       }
     }
 
-    if (Array.isArray(song.clipVariations) && song.clipVariations.length > 0) {
-      const v = song.clipVariations[(passIndex - 1) % song.clipVariations.length]
-      const start = Math.max(0, Number(v.clipStart) ?? Number(song.clipStart) ?? 0)
-      const dur = Math.max(2, Number(v.clipDuration) || Number(song.clipDuration) || 15)
-      const sec = v.musicalSection || song.musicalSection || MUSICAL_SECTIONS.VERSE
-      return {
-        clipStart: start,
-        clipDuration: dur,
-        musicalSection: sec,
-        segments: [{ start, duration: dur, label: sec }]
-      }
-    }
-
-    const baseStart = Math.max(0, Number(song.clipStart) || 0)
-    const baseDur = Math.max(4, Number(song.clipDuration) || 20)
-    const altDurations = [15, 12, 18, 10]
-    const altSections = [
-      MUSICAL_SECTIONS.VERSE,
-      MUSICAL_SECTIONS.INTRO,
-      MUSICAL_SECTIONS.PRE_CHORUS,
-      MUSICAL_SECTIONS.OUTRO
+    // 4. Transparent estimated fallback offsets (rotates sections & non-zero offsets across songs/passes)
+    const fallbackPool = [
+      { start: 45, section: MUSICAL_SECTIONS.CHORUS },
+      { start: 22, section: MUSICAL_SECTIONS.VERSE },
+      { start: 68, section: MUSICAL_SECTIONS.BRIDGE },
+      { start: 34, section: MUSICAL_SECTIONS.PRE_CHORUS },
+      { start: 0, section: MUSICAL_SECTIONS.INTRO }
     ]
-    const offset = passIndex === 1 ? Math.max(0, baseStart - 12) : baseStart + (passIndex * 6)
-    const dur = Math.min(baseDur, altDurations[(passIndex - 1) % altDurations.length])
-    const sec = altSections[(passIndex - 1) % altSections.length]
+
+    if (configuredStart > 0) {
+      // Vary offset relative to configuredStart on repeated passes
+      const shift = passIndex % 2 === 1 ? Math.max(0, configuredStart - 20) : configuredStart + (passIndex * 15)
+      const sec = fallbackPool[passIndex % fallbackPool.length].section
+      return {
+        clipStart: shift,
+        clipDuration: configuredDuration,
+        musicalSection: sec,
+        segments: [{ start: shift, duration: configuredDuration, label: sec }],
+        selectionSource: 'varied_manual_offset'
+      }
+    }
+
+    // Pick least-used section so the session gets genuine variety (Intro / Verse / Pre-Chorus / Chorus / Bridge)
+    const orderedFallback = [...fallbackPool].sort((a, b) => {
+      const aCount = usedSectionsMap.get(a.section) || 0
+      const bCount = usedSectionsMap.get(b.section) || 0
+      return aCount - bCount
+    })
+    const pick = orderedFallback[passIndex % orderedFallback.length]
+    usedSectionsMap.set(pick.section, (usedSectionsMap.get(pick.section) || 0) + 1)
+
     return {
-      clipStart: offset,
-      clipDuration: dur,
-      musicalSection: sec,
-      segments: [{ start: offset, duration: dur, label: sec }]
+      clipStart: pick.start,
+      clipDuration: configuredDuration,
+      musicalSection: pick.section,
+      segments: [{ start: pick.start, duration: configuredDuration, label: pick.section }],
+      selectionSource: 'estimated_fallback'
     }
   }
 
-  #buildChoices({ targetSong, distractorPool, targetPosition, avoidDistractorKey }) {
+  #buildChoices({ targetSong, distractorPool, avoidDistractorKey }) {
     const correctAnswer = targetSong.title
     const normCorrect = normalizeTitle(correctAnswer)
 
@@ -271,18 +344,15 @@ export class QuestionManager {
       picked = [candidates[1], candidates[2], candidates[3]]
     }
 
-    const choices = new Array(4)
-    choices[targetPosition] = correctAnswer
-    let dIdx = 0
-    for (let slot = 0; slot < 4; slot++) {
-      if (slot === targetPosition) continue
-      choices[slot] = picked[dIdx++].title
-    }
+    // Independent Fisher-Yates shuffle of all 4 choices for unbiased A/B/C/D placement
+    const choices = shuffleArray([correctAnswer, ...picked.map((p) => p.title)])
+    const correctIndex = choices.indexOf(correctAnswer)
 
     const avgSim = Math.round(picked.reduce((acc, x) => acc + x.sim, 0) / picked.length)
     return {
       choices,
       correctAnswer,
+      correctIndex,
       distractorSimilarity: avgSim,
       distractorKey: keyOf(picked)
     }

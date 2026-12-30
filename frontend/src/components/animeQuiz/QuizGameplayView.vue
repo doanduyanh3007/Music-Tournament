@@ -93,7 +93,6 @@ async function mountCurrentVideo() {
   const song = currentQ.value.songSnapshot
   const ch = activeChallenge.value
 
-  // Challenge overrides clip duration when Speed Challenge or Short Memory is active
   const activeSegments = ch?.clipDurationOverride
     ? [{
         start: currentQ.value.clipStart,
@@ -126,9 +125,12 @@ async function mountCurrentVideo() {
 watch(
   () => [props.sessionState?.currentIndex, props.sessionState?.status],
   async ([idx, st], [prevIdx, prevSt]) => {
-    if (st === SESSION_STATES.PLAYING && (idx !== prevIdx || prevSt !== SESSION_STATES.PLAYING)) {
+    if (st === SESSION_STATES.CHALLENGE_INTRO) {
+      playerManager.cleanup()
+      props.engine.stopTimer()
+    } else if (st === SESSION_STATES.PLAYING && (idx !== prevIdx || prevSt !== SESSION_STATES.PLAYING)) {
       if (prevSt === SESSION_STATES.PAUSED && idx === prevIdx) {
-        playerManager.replaySegment()
+        playerManager.resume()
         props.engine.startTimer()
       } else {
         await mountCurrentVideo()
@@ -137,7 +139,6 @@ watch(
       playerManager.pause()
       props.engine.stopTimer()
     } else if (st === SESSION_STATES.FEEDBACK) {
-      // Stop playback cleanly once question resolves
       playerManager.pause()
     } else if (st === SESSION_STATES.COMPLETED) {
       playerManager.cleanup()
@@ -171,6 +172,10 @@ function togglePause() {
   }
 }
 
+function handleStartChallenge() {
+  props.engine.beginChallengeRound()
+}
+
 function getChoiceClass(choice) {
   if (runtime.value.eliminatedChoices?.includes(choice)) return 'eliminated'
   if (!runtime.value.locked) return ''
@@ -190,6 +195,11 @@ function getProgressClass(index) {
 }
 
 function handleKeydown(e) {
+  if (status.value === SESSION_STATES.CHALLENGE_INTRO && (e.key === 'Enter' || e.key === ' ')) {
+    e.preventDefault()
+    handleStartChallenge()
+    return
+  }
   if (status.value === SESSION_STATES.FEEDBACK && (e.key === 'Enter' || e.key === ' ')) {
     e.preventDefault()
     handleNext()
@@ -275,12 +285,12 @@ onUnmounted(() => {
       </button>
     </aside>
 
-    <!-- CENTER STAGE: 16:9 VIDEO + QUESTION + 2x2 ANSWERS -->
+    <!-- CENTER STAGE: 16:9 VIDEO + EXTERNAL CONTROLS + QUESTION + 2x2 ANSWERS -->
     <main class="aq-col-center">
       <!-- Special Challenge Banner -->
       <div v-if="activeChallenge" class="aq-challenge-banner">
         <div>
-          {{ activeChallenge.icon }} <b>{{ activeChallenge.name.toUpperCase() }}</b>
+          {{ activeChallenge.icon }} <b>SPECIAL ROUND: {{ activeChallenge.name.toUpperCase() }}</b>
           <span class="aq-muted" style="margin-left: 8px;">{{ activeChallenge.description }}</span>
         </div>
         <span class="aq-tag aq-tag-demo">+{{ activeChallenge.bonusPoints }} Bonus</span>
@@ -306,7 +316,12 @@ onUnmounted(() => {
           <span class="aq-countdown-chip" :class="{ urgent: isTimeLow }">
             ⏱ {{ runtime.timeRemaining ?? 0 }}s
           </span>
-          <button type="button" class="aq-btn aq-btn-secondary aq-btn-sm" @click="togglePause">
+          <button
+            type="button"
+            class="aq-btn aq-btn-secondary aq-btn-sm"
+            :disabled="status !== SESSION_STATES.PLAYING && status !== SESSION_STATES.PAUSED"
+            @click="togglePause"
+          >
             {{ status === SESSION_STATES.PAUSED ? '▶ Resume' : '⏸ Pause' }}
           </button>
           <button
@@ -323,7 +338,7 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- 16:9 Mandatory Video Player -->
+      <!-- 16:9 Video Player (No identifying song/artist metadata leaked before submission) -->
       <div class="aq-video-box">
         <div
           v-show="currentQ?.songSnapshot?.videoSourceType === 'youtube' && playerState.status !== 'error' && playerState.status !== 'unavailable'"
@@ -338,19 +353,43 @@ onUnmounted(() => {
           playsinline
         ></video>
 
-        <div v-if="playerState.status === 'loading'" class="aq-video-overlay-state">
+        <!-- Transparent interaction shield while guessing to prevent hover/click YouTube title leakage -->
+        <div
+          v-if="status === SESSION_STATES.PLAYING && !runtime.locked && playerState.status === 'playing'"
+          class="aq-video-hover-shield"
+          aria-hidden="true"
+        ></div>
+
+        <!-- Special Round Announcement Overlay (Timer does not run until user starts) -->
+        <div v-if="status === SESSION_STATES.CHALLENGE_INTRO && activeChallenge" class="aq-video-overlay-state aq-challenge-intro-overlay">
+          <span class="aq-tag aq-tag-demo">SPECIAL ROUND</span>
+          <div style="font-size: 40px; margin-top: 8px;">{{ activeChallenge.icon }}</div>
+          <h3 style="margin: 6px 0 4px; font-size: 24px;">{{ activeChallenge.name.toUpperCase() }}</h3>
+          <p v-if="activeChallenge.id === CHALLENGE_TYPES.SPEED_CHALLENGE" class="aq-challenge-spec">
+            7 SECONDS · Identify the song before time runs out!
+          </p>
+          <p v-else class="aq-challenge-spec">
+            5 SECONDS AUDIO · Listen carefully! The music will stop before you answer.
+          </p>
+          <p class="aq-challenge-bonus-note">Challenge Bonus: +{{ activeChallenge.bonusPoints }} pts</p>
+          <button type="button" class="aq-btn aq-btn-primary" style="margin-top: 12px;" @click="handleStartChallenge">
+            ⚡ Start Challenge
+          </button>
+        </div>
+
+        <div v-else-if="playerState.status === 'loading'" class="aq-video-overlay-state">
           <div class="aq-spinner"></div>
           <p>Loading video clip...</p>
         </div>
 
         <div v-else-if="playerState.status === 'transitioning'" class="aq-video-overlay-state">
-          <p>Switching to next segment...</p>
+          <p>Transitioning to next segment...</p>
         </div>
 
         <div v-else-if="isShortMemoryStopped" class="aq-video-overlay-state">
           <div style="font-size: 32px;">🧠</div>
           <h3 style="margin: 6px 0;">Short Memory Clip Complete</h3>
-          <p class="aq-muted">Playback stopped — pick the song from memory!</p>
+          <p class="aq-muted">Playback stopped — pick the song from memory with your remaining time!</p>
         </div>
 
         <div
@@ -373,26 +412,37 @@ onUnmounted(() => {
           <h3 style="margin: 6px 0;">Paused</h3>
           <button type="button" class="aq-btn aq-btn-primary" @click="togglePause">▶ Resume Quiz</button>
         </div>
+      </div>
 
-        <div v-if="currentQ" class="aq-video-bar">
-          <div>
-            ▶ {{ playerState.status.toUpperCase() }} ·
-            {{ MUSICAL_SECTION_LABELS[playerState.currentSegmentLabel] || playerState.currentSegmentLabel || 'Clip' }}
-            ({{ playerState.clipStart }}s–{{ playerState.clipStart + playerState.clipDuration }}s)
-          </div>
-          <div class="aq-video-bar-right">
-            <button type="button" class="aq-btn aq-btn-ghost aq-btn-sm" @click="playerManager.toggleMute()">
-              {{ playerState.muted ? '🔇' : '🔊' }}
-            </button>
-            <button
-              v-if="activeChallenge?.id !== CHALLENGE_TYPES.SHORT_MEMORY || status === SESSION_STATES.FEEDBACK"
-              type="button"
-              class="aq-btn aq-btn-ghost aq-btn-sm"
-              @click="playerManager.replaySegment()"
-            >
-              ↻ Replay
-            </button>
-          </div>
+      <!-- External Custom Playback & Volume Controls (outside YouTube iframe) -->
+      <div v-if="currentQ" class="aq-external-player-bar">
+        <div class="aq-muted" style="font-size: 12px;">
+          ▶ {{ playerState.status.toUpperCase() }} ·
+          {{ MUSICAL_SECTION_LABELS[playerState.currentSegmentLabel] || playerState.currentSegmentLabel || 'Segment' }}
+          ({{ playerState.clipStart }}s–{{ playerState.clipStart + playerState.clipDuration }}s)
+        </div>
+        <div class="aq-video-bar-right">
+          <button type="button" class="aq-btn aq-btn-ghost aq-btn-sm" @click="playerManager.toggleMute()">
+            {{ playerState.muted || playerState.volume === 0 ? '🔇' : '🔊' }}
+          </button>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            :value="playerState.volume"
+            class="aq-vol-range"
+            aria-label="Playback Volume"
+            @input="playerManager.setVolume($event.target.value)"
+          />
+          <span class="aq-muted" style="font-size: 11px; min-width: 32px;">{{ playerState.muted ? 0 : playerState.volume }}%</span>
+          <button
+            v-if="status === SESSION_STATES.FEEDBACK || (status === SESSION_STATES.PLAYING && activeChallenge?.id !== CHALLENGE_TYPES.SHORT_MEMORY)"
+            type="button"
+            class="aq-btn aq-btn-ghost aq-btn-sm"
+            @click="playerManager.replaySegment()"
+          >
+            ↻ Replay
+          </button>
         </div>
       </div>
 

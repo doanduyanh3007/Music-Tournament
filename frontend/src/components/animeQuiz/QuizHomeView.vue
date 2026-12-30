@@ -17,12 +17,15 @@ const props = defineProps({
   savedSession: { type: Object, default: null },
   personalStats: { type: Object, default: null },
   searchLibrary: { type: Function, required: true },
+  discoverYouTube: { type: Function, required: true },
   analyzeSongStructure: { type: Function, required: true },
   getCachedAnalysis: { type: Function, required: true }
 })
 
 const emit = defineEmits([
   'add-source',
+  'import-batch',
+  'confirm-youtube',
   'update-source',
   'remove-source',
   'verify-demo',
@@ -30,7 +33,6 @@ const emit = defineEmits([
   'import-json',
   'export-json',
   'test-in-stage',
-  'open-stage',
   'start-quiz',
   'resume-session',
   'discard-session',
@@ -49,12 +51,19 @@ const sessionWarning = ref(null)
 // Library / Search / Manual Add Tabs
 const catalogTab = ref('library') // 'library' | 'search' | 'add'
 const searchQuery = ref('')
-const searchSource = ref('youtube')
+const searchSource = ref('all')
 const searchResults = ref([])
+const searchSuggestions = ref([])
+const selectedSearchIndices = ref(new Set())
 const searching = ref(false)
 const syncing = ref(false)
 const syncNotice = ref('')
 const formError = ref('')
+
+// YouTube Candidate Discovery
+const discoveringSong = ref(null)
+const ytCandidates = ref([])
+const discovering = ref(false)
 
 // Manual / Edit Form
 const editingId = ref(null)
@@ -64,11 +73,11 @@ const artist = ref('')
 const category = ref('OP')
 const videoUrl = ref('')
 const clipStart = ref(0)
-const clipDuration = ref(20)
+const clipDuration = ref(30)
 const musicalSection = ref(MUSICAL_SECTIONS.CHORUS)
 const enableMultiSegment = ref(false)
 const seg2Start = ref(60)
-const seg2Duration = ref(10)
+const seg2Duration = ref(15)
 const seg2Label = ref(MUSICAL_SECTIONS.CHORUS)
 const familiarity = ref('')
 const lyricsHint = ref('')
@@ -142,11 +151,11 @@ function resetForm() {
   category.value = 'OP'
   videoUrl.value = ''
   clipStart.value = 0
-  clipDuration.value = 20
+  clipDuration.value = 30
   musicalSection.value = MUSICAL_SECTIONS.CHORUS
   enableMultiSegment.value = false
   seg2Start.value = 60
-  seg2Duration.value = 10
+  seg2Duration.value = 15
   seg2Label.value = MUSICAL_SECTIONS.CHORUS
   familiarity.value = ''
   lyricsHint.value = ''
@@ -162,7 +171,7 @@ function startEditRecord(item) {
   videoUrl.value = item.videoUrl
   const segs = Array.isArray(item.segments) && item.segments.length > 0
     ? item.segments
-    : [{ start: item.clipStart || 0, duration: item.clipDuration || 20, label: item.musicalSection || MUSICAL_SECTIONS.CHORUS }]
+    : [{ start: item.clipStart || 0, duration: item.clipDuration || 30, label: item.musicalSection || MUSICAL_SECTIONS.CHORUS }]
   clipStart.value = segs[0].start
   clipDuration.value = segs[0].duration
   musicalSection.value = segs[0].label || MUSICAL_SECTIONS.CHORUS
@@ -183,12 +192,12 @@ function startEditRecord(item) {
 function submitSource() {
   formError.value = ''
   const segments = [
-    { start: Math.max(0, Number(clipStart.value) || 0), duration: Math.max(2, Number(clipDuration.value) || 20), label: musicalSection.value }
+    { start: Math.max(0, Number(clipStart.value) || 0), duration: Math.max(2, Number(clipDuration.value) || 30), label: musicalSection.value }
   ]
   if (enableMultiSegment.value) {
     segments.push({
       start: Math.max(0, Number(seg2Start.value) || 0),
-      duration: Math.max(2, Number(seg2Duration.value) || 10),
+      duration: Math.max(2, Number(seg2Duration.value) || 15),
       label: seg2Label.value
     })
   }
@@ -204,6 +213,8 @@ function submitSource() {
     clipDuration: segments[0].duration,
     musicalSection: segments[0].label,
     segments,
+    hasCustomClipConfig: true,
+    hasCustomClipDuration: true,
     familiarity: familiarity.value === '' ? null : Number(familiarity.value),
     lyricsHint: lyricsHint.value
   }
@@ -230,17 +241,22 @@ async function handleSyncLibrary() {
     if (err) {
       formError.value = err
     } else {
-      syncNotice.value = `Synced ${result.imported} new song(s) (${result.skippedDuplicates} already present, ${result.previewOnlyCount} preview-only, ${result.needsConfigCount} need video URL).`
+      syncNotice.value = `Synced ${result.imported} new song(s) (${result.skippedDuplicates} duplicates skipped, ${result.previewOnlyCount} audio preview-only, ${result.needsConfigCount} need YouTube URL).`
     }
   })
 }
 
-async function executeSearch() {
-  if (!searchQuery.value.trim()) return
+async function executeSearch(overrideQuery = null) {
+  const q = typeof overrideQuery === 'string' ? overrideQuery : searchQuery.value
+  if (!q.trim()) return
+  searchQuery.value = q
   searching.value = true
   formError.value = ''
+  selectedSearchIndices.value = new Set()
   try {
-    searchResults.value = await props.searchLibrary(searchQuery.value, searchSource.value)
+    const data = await props.searchLibrary(q, searchSource.value)
+    searchResults.value = data.results || []
+    searchSuggestions.value = data.suggestions || []
   } catch (err) {
     formError.value = err?.message || 'Search endpoint unavailable (requires backend running).'
   } finally {
@@ -248,23 +264,86 @@ async function executeSearch() {
   }
 }
 
-function addSearchResult(res) {
-  formError.value = ''
-  try {
-    emit('add-source', {
+function toggleSearchSelect(idx) {
+  const next = new Set(selectedSearchIndices.value)
+  if (next.has(idx)) next.delete(idx)
+  else next.add(idx)
+  selectedSearchIndices.value = next
+}
+
+function selectAllPlayableSearch() {
+  const next = new Set()
+  searchResults.value.forEach((_, idx) => next.add(idx))
+  selectedSearchIndices.value = next
+}
+
+function importSelectedSearch() {
+  const items = Array.from(selectedSearchIndices.value)
+    .map((idx) => searchResults.value[idx])
+    .filter(Boolean)
+    .map((res) => ({
       title: res.title,
-      animeTitle: res.animeTitle || 'YouTube Search',
+      animeTitle: res.animeTitle || 'Anime / J-Music',
       artist: res.artist,
       videoUrl: res.videoUrl,
       audioPreviewUrl: res.audioPreviewUrl,
       artworkUrl: res.artworkUrl,
+      clipDuration: 30,
       recordOrigin: 'search',
-      sourceAttribution: 'Added via /api/search'
+      sourceAttribution: `Discovered via /api/search (${res.source})`,
+      mediaVerified: Boolean(res.hasYouTubeVideo),
+      availabilityStatus: res.hasYouTubeVideo ? 'available' : 'unavailable'
+    }))
+  if (items.length === 0) return
+
+  emit('import-batch', items, (res) => {
+    syncNotice.value = `Imported ${res.imported} song(s) (${res.skippedDuplicates} duplicates skipped, ${res.previewOnlyCount} need YouTube confirmation).`
+    selectedSearchIndices.value = new Set()
+  })
+}
+
+function addSingleSearchResult(res) {
+  formError.value = ''
+  try {
+    emit('add-source', {
+      title: res.title,
+      animeTitle: res.animeTitle || 'Anime / J-Music',
+      artist: res.artist,
+      videoUrl: res.videoUrl,
+      audioPreviewUrl: res.audioPreviewUrl,
+      artworkUrl: res.artworkUrl,
+      clipDuration: 30,
+      recordOrigin: 'search',
+      sourceAttribution: `Discovered via /api/search (${res.source})`
     })
     syncNotice.value = `Added "${res.title}" to Anime Music Quiz.`
   } catch (err) {
     formError.value = err?.message || 'Could not add song.'
   }
+}
+
+async function openYouTubeDiscovery(item) {
+  discoveringSong.value = item
+  discovering.value = true
+  ytCandidates.value = []
+  try {
+    ytCandidates.value = await props.discoverYouTube(item)
+  } catch (err) {
+    formError.value = err?.message || 'YouTube discovery failed.'
+  } finally {
+    discovering.value = false
+  }
+}
+
+function confirmYouTubeCandidate(cand) {
+  if (!discoveringSong.value || !cand?.videoUrl) return
+  emit('confirm-youtube', discoveringSong.value.id, {
+    videoUrl: cand.videoUrl,
+    artworkUrl: cand.artworkUrl,
+    attribution: `Confirmed YouTube match (${cand.matchScore}% match)`
+  })
+  syncNotice.value = `Confirmed YouTube video for "${discoveringSong.value.title}".`
+  discoveringSong.value = null
 }
 
 async function inspectStructure(item) {
@@ -283,7 +362,9 @@ function applyCandidateSegment(cand) {
     clipStart: cand.clipStart,
     clipDuration: cand.clipDuration,
     musicalSection: cand.section,
-    segments: [{ start: cand.clipStart, duration: cand.clipDuration, label: cand.section }]
+    segments: [{ start: cand.clipStart, duration: cand.clipDuration, label: cand.section }],
+    hasCustomClipConfig: true,
+    hasCustomClipDuration: true
   })
   syncNotice.value = `Applied ${cand.label} to "${inspectingSong.value.title}".`
   inspectingSong.value = null
@@ -305,8 +386,8 @@ function handleJsonFile(event) {
 }
 
 function statusLabel(item) {
-  if (item.mediaStatus === MEDIA_STATUS.AUDIO_PREVIEW_ONLY) return 'audio preview only (no YouTube video)'
-  if (item.mediaStatus === MEDIA_STATUS.NEEDS_MEDIA_CONFIG) return 'needs video URL'
+  if (item.mediaStatus === MEDIA_STATUS.AUDIO_PREVIEW_ONLY) return 'audio preview only (needs YouTube)'
+  if (item.mediaStatus === MEDIA_STATUS.NEEDS_MEDIA_CONFIG) return 'needs YouTube URL'
   if (item.availabilityStatus === 'unavailable') return 'unavailable'
   if (item.recordOrigin === 'demo' && !item.mediaVerified) return 'unverified demo'
   return item.videoSourceType ? `${item.videoSourceType} ready` : 'ready'
@@ -333,7 +414,7 @@ function statusLabel(item) {
     </section>
 
     <div class="aq-home-wrap">
-      <!-- Left Column: Session Setup + Library / Search / Add -->
+      <!-- Left Column: Session Setup + Collection / Search / Add -->
       <div class="aq-home-col-stack">
         <section class="aq-panel">
           <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap;">
@@ -379,7 +460,7 @@ function statusLabel(item) {
 
           <div class="aq-form-row" style="margin-top: 12px;">
             <div class="aq-config-block" style="margin-top: 0;">
-              <label class="aq-panel-label">Timer Duration</label>
+              <label class="aq-panel-label">Timer & Clip Duration</label>
               <div class="aq-pill-row">
                 <button
                   v-for="sec in [15, 20, 30, 45]"
@@ -434,7 +515,7 @@ function statusLabel(item) {
 
           <label class="aq-checkbox-row" style="margin-top: 12px;">
             <input v-model="allowSongReuse" type="checkbox" />
-            <span>Reuse songs with varied clips/analyzed sections when requested length exceeds library size</span>
+            <span>Reuse songs with varied clips/sections when requested length exceeds library size</span>
           </label>
 
           <div v-if="!capacityCheck.ok || sessionWarning" class="aq-warning-box" style="margin-top: 12px;">
@@ -469,13 +550,10 @@ function statusLabel(item) {
             >
               ▶ Start {{ requestedCount }}-Song Quiz
             </button>
-            <button type="button" class="aq-btn aq-btn-secondary" @click="$emit('open-stage')">
-              🎬 Video Stage Preview
-            </button>
           </div>
         </section>
 
-        <!-- Unified Song Collection, Existing Library Sync & Search -->
+        <!-- Song Collection, Search & Discovery -->
         <section class="aq-panel">
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
             <div class="aq-pill-row">
@@ -493,7 +571,7 @@ function statusLabel(item) {
                 :class="{ active: catalogTab === 'search' }"
                 @click="catalogTab = 'search'"
               >
-                🔍 Search & Add
+                🔍 Search & Discover
               </button>
               <button
                 type="button"
@@ -529,20 +607,25 @@ function statusLabel(item) {
           <div v-if="catalogTab === 'library'" style="margin-top: 12px;">
             <p class="aq-muted" style="font-size: 12px; margin-bottom: 8px;">
               Playable Video: <b>{{ mediaSummaryCounts.playable }}</b> ·
-              Preview-Only (needs YouTube URL): <b>{{ mediaSummaryCounts.previewOnly }}</b> ·
-              Needs Config/Unavailable: <b>{{ mediaSummaryCounts.needsConfig }}</b>
+              Preview-Only (needs YouTube): <b>{{ mediaSummaryCounts.previewOnly }}</b> ·
+              Needs Config: <b>{{ mediaSummaryCounts.needsConfig }}</b>
             </p>
 
             <div v-if="allRecords.length === 0" class="aq-empty-state">
               <h3>No Anime Quiz Songs Yet</h3>
               <p class="aq-muted">
-                Click <b>Sync Existing Library</b> to pull songs from your Music-Tournament library/tournaments,
-                use <b>Search & Add</b>, or enter YouTube/MP4 URLs manually.
+                Use <b>Sync Existing Library</b>, <b>Search & Discover</b> (by anime, artist, or song), or <b>Manual Entry</b>.
               </p>
             </div>
 
             <div v-else class="aq-source-list">
               <div v-for="item in allRecords" :key="item.id" class="aq-source-item">
+                <img
+                  v-if="item.artworkUrl"
+                  :src="item.artworkUrl"
+                  alt=""
+                  class="aq-thumb-sm"
+                />
                 <div style="min-width: 0; flex: 1;">
                   <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                     <b>{{ item.title }}</b>
@@ -560,11 +643,18 @@ function statusLabel(item) {
                   <p class="aq-muted" style="font-size: 12px; margin-top: 2px;">
                     {{ item.animeTitle || 'Anime TBA' }} · {{ item.artist || 'Artist TBA' }} ·
                     Clip: {{ item.clipStart }}s ({{ item.clipDuration }}s)
-                    <template v-if="getCachedAnalysis(item.id)?.isGenuineAudioAnalysis"> · Analyzed</template>
                   </p>
                 </div>
 
                 <div style="display: flex; gap: 5px; flex-shrink: 0; flex-wrap: wrap;">
+                  <button
+                    v-if="!item.videoUrl || item.mediaStatus === 'audio_preview_only' || item.mediaStatus === 'needs_media_config'"
+                    type="button"
+                    class="aq-btn aq-btn-primary aq-btn-sm"
+                    @click="openYouTubeDiscovery(item)"
+                  >
+                    🔎 Find YouTube
+                  </button>
                   <button
                     type="button"
                     class="aq-btn aq-btn-secondary aq-btn-sm"
@@ -600,39 +690,83 @@ function statusLabel(item) {
             </div>
           </div>
 
-          <!-- TAB 2: SEARCH EXISTING / YOUTUBE ENDPOINT -->
+          <!-- TAB 2: RICH SEARCH & MULTI-SELECT IMPORT -->
           <div v-else-if="catalogTab === 'search'" style="margin-top: 12px;">
             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
               <input
                 v-model="searchQuery"
                 class="aq-input"
                 style="flex: 1; min-width: 180px;"
-                placeholder="Search anime OP/ED or paste YouTube URL..."
-                @keydown.enter="executeSearch"
+                placeholder="Search anime title, artist, or song (e.g. Bocchi the Rock, YOASOBI)..."
+                @keydown.enter="executeSearch()"
               />
-              <select v-model="searchSource" class="aq-input" style="width: 130px;">
-                <option value="youtube">YouTube</option>
-                <option value="all">All Sources</option>
+              <select v-model="searchSource" class="aq-input" style="width: 145px;">
+                <option value="all">All (YT + Spotify)</option>
+                <option value="youtube">YouTube Only</option>
+                <option value="spotify">Spotify / iTunes</option>
               </select>
-              <button type="button" class="aq-btn aq-btn-primary aq-btn-sm" :disabled="searching" @click="executeSearch">
-                {{ searching ? '...' : 'Search' }}
+              <button type="button" class="aq-btn aq-btn-primary btn-sm" :disabled="searching" @click="executeSearch()">
+                {{ searching ? 'Searching...' : 'Search' }}
               </button>
             </div>
 
-            <div v-if="searchResults.length > 0" class="aq-source-list" style="margin-top: 10px;">
-              <div v-for="(res, idx) in searchResults" :key="idx" class="aq-source-item">
-                <div style="min-width: 0; flex: 1;">
-                  <b>{{ res.title }}</b>
-                  <p class="aq-muted" style="font-size: 12px;">
-                    {{ res.artist || 'Unknown' }} ·
-                    <span :style="{ color: res.hasYouTubeVideo ? '#86efac' : '#fda4af' }">
-                      {{ res.hasYouTubeVideo ? 'YouTube Video Available' : 'Audio Preview Only (Needs YouTube URL)' }}
-                    </span>
-                  </p>
-                </div>
-                <button type="button" class="aq-btn aq-btn-primary aq-btn-sm" @click="addSearchResult(res)">
-                  + Add
+            <!-- Quick Anime / Artist Suggestions -->
+            <div class="aq-pill-row" style="margin-top: 8px;">
+              <button
+                v-for="tag in ['Anime Opening', 'YOASOBI', 'Bocchi the Rock', 'Frieren', 'LiSA', 'Attack on Titan']"
+                :key="tag"
+                type="button"
+                class="aq-btn aq-btn-ghost aq-btn-sm"
+                @click="executeSearch(tag)"
+              >
+                {{ tag }}
+              </button>
+            </div>
+
+            <div v-if="searchResults.length > 0" style="margin-top: 10px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; flex-wrap: wrap; gap: 8px;">
+                <button type="button" class="aq-btn aq-btn-secondary aq-btn-sm" @click="selectAllPlayableSearch">
+                  Select All ({{ searchResults.length }})
                 </button>
+                <button
+                  type="button"
+                  class="aq-btn aq-btn-primary aq-btn-sm"
+                  :disabled="selectedSearchIndices.size === 0"
+                  @click="importSelectedSearch"
+                >
+                  + Import Selected ({{ selectedSearchIndices.size }})
+                </button>
+              </div>
+
+              <div class="aq-source-list">
+                <div v-for="(res, idx) in searchResults" :key="idx" class="aq-source-item">
+                  <input
+                    type="checkbox"
+                    :checked="selectedSearchIndices.has(idx)"
+                    @change="toggleSearchSelect(idx)"
+                  />
+                  <img
+                    v-if="res.artworkUrl"
+                    :src="res.artworkUrl"
+                    alt=""
+                    class="aq-thumb-sm"
+                  />
+                  <div style="min-width: 0; flex: 1;">
+                    <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                      <b>{{ res.title }}</b>
+                      <span class="aq-tag aq-tag-user">{{ res.source }}</span>
+                      <span class="aq-tag" :class="res.hasYouTubeVideo ? 'aq-tag-ok' : 'aq-tag-err'">
+                        {{ res.hasYouTubeVideo ? 'YouTube Video Ready' : res.isPreviewOnly ? 'Audio Preview Only' : 'Needs YouTube' }}
+                      </span>
+                    </div>
+                    <p class="aq-muted" style="font-size: 12px;">
+                      {{ res.artist || 'Unknown' }}<template v-if="res.animeTitle"> · {{ res.animeTitle }}</template>
+                    </p>
+                  </div>
+                  <button type="button" class="aq-btn aq-btn-primary aq-btn-sm" @click="addSingleSearchResult(res)">
+                    + Add
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -664,7 +798,7 @@ function statusLabel(item) {
               </label>
               <label class="aq-field">
                 Segment 1 Duration (sec)
-                <input v-model.number="clipDuration" type="number" min="2" max="60" class="aq-input" />
+                <input v-model.number="clipDuration" type="number" min="2" max="120" class="aq-input" />
               </label>
             </div>
             <div class="aq-form-row">
@@ -713,7 +847,7 @@ function statusLabel(item) {
         </section>
       </div>
 
-      <!-- Right Column: Persistent Personal Best, Stats & Structure Analyzer -->
+      <!-- Right Column: Personal Best, YouTube Discovery & Structure Analyzer -->
       <aside class="aq-home-col-stack">
         <section class="aq-panel">
           <p class="aq-eyebrow">PERSISTENT PROFILE</p>
@@ -739,6 +873,36 @@ function statusLabel(item) {
           >
             🎧 Review Last Missed Songs ({{ lastSessionWithMissed.incorrectQuestions.length }})
           </button>
+        </section>
+
+        <!-- YouTube Candidate Discovery Panel -->
+        <section v-if="discoveringSong" class="aq-panel">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <div>
+              <p class="aq-eyebrow">YOUTUBE VIDEO DISCOVERY</p>
+              <h3 style="margin: 0; font-size: 16px;">{{ discoveringSong.title }}</h3>
+            </div>
+            <button type="button" class="aq-btn aq-btn-ghost aq-btn-sm" @click="discoveringSong = null">✕</button>
+          </div>
+          <p v-if="discovering" class="aq-muted" style="margin-top: 8px;">Searching YouTube candidates via /api/search...</p>
+          <p v-else-if="ytCandidates.length === 0" class="aq-muted" style="margin-top: 8px;">
+            No YouTube candidates returned. Confirm backend `/api/search` is reachable or enter a URL manually.
+          </p>
+          <div v-else class="aq-source-list" style="margin-top: 10px; max-height: 260px;">
+            <div v-for="(cand, i) in ytCandidates" :key="i" class="aq-source-item">
+              <img v-if="cand.artworkUrl" :src="cand.artworkUrl" alt="" class="aq-thumb-sm" />
+              <div style="min-width: 0; flex: 1;">
+                <b style="font-size: 12px;">{{ cand.title }}</b>
+                <p class="aq-muted" style="font-size: 11px;">
+                  {{ cand.artist }} · Match: <b>{{ cand.matchScore }}%</b>
+                  <span v-if="cand.warnings?.length" style="color: #fda4af;"> · {{ cand.warnings[0] }}</span>
+                </p>
+              </div>
+              <button type="button" class="aq-btn aq-btn-primary aq-btn-sm" @click="confirmYouTubeCandidate(cand)">
+                ✓ Confirm
+              </button>
+            </div>
+          </div>
         </section>
 
         <!-- Music Structure Analysis Inspector -->

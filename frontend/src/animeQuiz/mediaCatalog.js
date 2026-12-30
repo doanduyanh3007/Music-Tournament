@@ -10,14 +10,7 @@ import { extractYouTubeId, inferVideoSourceType } from './VideoPlayerManager.js'
 import { normalizeText, recordingKey } from '../songInput.js'
 
 /**
- * Song Catalog & Existing Music Library Integration Service.
- *
- * - Reuses existing Music-Tournament songs (`/api/quiz/songs` and `/api/tournaments`)
- *   and live `/api/search` results without duplicating MusicManager or altering original songs.
- * - Strictly separates YouTube video playback URLs from Apple/iTunes audio preview URLs
- *   (audio previews are never treated as full songs or YouTube video substitutes).
- * - Deduplicates reliably via `sourceRefId`, `recordingKey(url)`, and normalized title+artist.
- * - Never seeds fabricated songs or fake URLs.
+ * Song Catalog, Existing Music Library Integration, and YouTube Discovery Service.
  */
 export class MediaCatalog {
   constructor(storage = null) {
@@ -70,6 +63,14 @@ export class MediaCatalog {
     const hasExplicitRecognizability = raw.recognizability !== undefined && raw.recognizability !== null && raw.recognizability !== ''
     const hasExplicitPopularity = raw.popularity !== undefined && raw.popularity !== null && raw.popularity !== ''
 
+    const hasCustomClipConfig = raw.hasCustomClipConfig !== undefined
+      ? Boolean(raw.hasCustomClipConfig)
+      : (primary.start > 0 || segments.length > 1)
+
+    const hasCustomClipDuration = raw.hasCustomClipDuration !== undefined
+      ? Boolean(raw.hasCustomClipDuration)
+      : (raw.clipDuration !== undefined && raw.clipDuration !== null && Number(raw.clipDuration) !== 30 && Number(raw.clipDuration) !== 20)
+
     return {
       id: raw.id || `aq-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       sourceRefId: raw.sourceRefId ? String(raw.sourceRefId) : null,
@@ -87,6 +88,8 @@ export class MediaCatalog {
       clipDuration: primary.duration,
       musicalSection: primary.label || raw.musicalSection || MUSICAL_SECTIONS.CHORUS,
       segments,
+      hasCustomClipConfig,
+      hasCustomClipDuration,
       familiarity: hasExplicitFamiliarity ? clamp100(raw.familiarity) : null,
       recognizability: hasExplicitRecognizability ? clamp100(raw.recognizability) : null,
       popularity: hasExplicitPopularity ? clamp100(raw.popularity) : null,
@@ -109,11 +112,6 @@ export class MediaCatalog {
     return found ? { ...found, segments: found.segments.map((s) => ({ ...s })) } : null
   }
 
-  /**
-   * Returns only songs eligible for normal gameplay:
-   * Must have a valid playable YouTube or MP4/WebM video (never audio-preview-only),
-   * and demo records are excluded unless explicitly verified.
-   */
   getPlayableForNormalGameplay() {
     return this.records
       .filter((r) => {
@@ -173,6 +171,27 @@ export class MediaCatalog {
     return this.getById(record.id)
   }
 
+  /**
+   * Confirms a user-selected YouTube video candidate for an existing song record
+   * (e.g. imported/preview-only song) without altering original backend records.
+   */
+  confirmYouTubeSource(id, { videoUrl, artworkUrl = '', attribution = '' }) {
+    const ytId = extractYouTubeId(videoUrl)
+    if (!ytId) throw new Error('A valid YouTube video URL is required to confirm playback.')
+    const existing = this.getById(id)
+    if (!existing) throw new Error(`Record not found: ${id}`)
+
+    return this.updateRecord(id, {
+      videoUrl: `https://youtu.be/${ytId}`,
+      videoSourceType: VIDEO_SOURCE_TYPES.YOUTUBE,
+      artworkUrl: artworkUrl || existing.artworkUrl || `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`,
+      mediaStatus: MEDIA_STATUS.VERIFIED_YOUTUBE,
+      mediaVerified: true,
+      availabilityStatus: 'available',
+      sourceAttribution: attribution || `${existing.sourceAttribution} · Confirmed YouTube (${ytId})`
+    })
+  }
+
   updateRecord(id, updates) {
     const idx = this.records.findIndex((r) => r.id === id)
     if (idx === -1) throw new Error(`Record not found: ${id}`)
@@ -218,22 +237,16 @@ export class MediaCatalog {
     return this.records.length !== before
   }
 
-  /**
-   * Read-only synchronization with the existing Music-Tournament song library:
-   * fetches `/api/quiz/songs` (paginated) and optionally `/api/tournaments/{id}` songs,
-   * preserving original records and avoiding duplicates via stable IDs & recording keys.
-   */
   async syncFromExistingLibrary({
     fetchImpl = globalThis.fetch,
     includeTournaments = true
   } = {}) {
     if (typeof fetchImpl !== 'function') {
-      return { imported: 0, updatedRefs: 0, previewOnlyCount: 0, needsConfigCount: 0, skippedDuplicates: 0 }
+      return { imported: 0, previewOnlyCount: 0, needsConfigCount: 0, skippedDuplicates: 0 }
     }
 
     const candidates = []
 
-    // 1. Read-only fetch from Quiz Music Library (/api/quiz/songs)
     try {
       const res = await fetchImpl('/api/quiz/songs?activeOnly=true&size=200', { method: 'GET' })
       if (res.ok) {
@@ -252,7 +265,8 @@ export class MediaCatalog {
             category: 'OP',
             videoUrl: ytId ? ytUrl : '',
             audioPreviewUrl: previewUrl,
-            artworkUrl: item.artworkUrl || '',
+            artworkUrl: item.artworkUrl || (ytId ? `https://img.youtube.com/vi/${ytId}/hqdefault.jpg` : ''),
+            clipDuration: 30,
             familiarity: item.popularityScore ?? null,
             recordOrigin: RECORD_ORIGINS.IMPORTED_QUIZ,
             sourceAttribution: `Imported from Music Library (/api/quiz/songs #${item.id})`,
@@ -261,11 +275,8 @@ export class MediaCatalog {
           })
         }
       }
-    } catch {
-      // Allow partial sync if one endpoint is unavailable
-    }
+    } catch {}
 
-    // 2. Read-only fetch from existing Tournaments (/api/tournaments)
     if (includeTournaments) {
       try {
         const tRes = await fetchImpl('/api/tournaments', { method: 'GET' })
@@ -290,61 +301,131 @@ export class MediaCatalog {
                     category: 'OP',
                     videoUrl: ytId ? `https://youtu.be/${ytId}` : '',
                     audioPreviewUrl: '',
+                    artworkUrl: ytId ? `https://img.youtube.com/vi/${ytId}/hqdefault.jpg` : '',
+                    clipDuration: 30,
                     recordOrigin: RECORD_ORIGINS.IMPORTED_TOURNAMENT,
                     sourceAttribution: `Imported from Tournament "${detail.name}" (#${ts.id})`,
                     mediaVerified: Boolean(ytId),
                     availabilityStatus: ytId ? 'available' : 'unavailable'
                   })
                 }
-              } catch {
-                // Skip unreachable tournament detail
-              }
+              } catch {}
             }
           }
         }
-      } catch {
-        // Ignore if tournaments endpoint unavailable
-      }
+      } catch {}
     }
 
-    return this.#mergeImportedCandidates(candidates)
+    return this.importCandidatesBatch(candidates)
   }
 
   /**
-   * Searches existing `/api/search` (YouTube + iTunes/Spotify metadata) so users
-   * can add verified YouTube tracks right inside Anime Music Quiz without duplicating MusicManager.
+   * Searches existing `/api/search` (YouTube + Spotify/iTunes metadata) with full thumbnail & status metadata.
    */
-  async searchExistingEndpoint(query, { source = 'youtube', limit = 15, fetchImpl = globalThis.fetch } = {}) {
+  async searchExistingEndpoint(query, { source = 'all', limit = 15, fetchImpl = globalThis.fetch } = {}) {
     const q = String(query || '').trim()
-    if (!q || typeof fetchImpl !== 'function') return []
+    if (!q || typeof fetchImpl !== 'function') return { results: [], suggestions: [] }
+
     const res = await fetchImpl(
       `/api/search?q=${encodeURIComponent(q)}&source=${encodeURIComponent(source)}&limit=${limit}`,
       { method: 'GET' }
     )
     if (!res.ok) throw new Error(`Search failed (HTTP ${res.status})`)
     const data = await res.json()
-    const results = Array.isArray(data?.results) ? data.results : []
+    const rawResults = Array.isArray(data?.results) ? data.results : []
 
-    return results.map((item) => {
+    const results = rawResults.map((item) => {
       const ytUrl = String(item.youtubeUrl || '').trim()
       const ytId = extractYouTubeId(ytUrl)
       const previewUrl = String(item.previewUrl || '').trim()
+      const artwork = String(item.artwork || '').trim() || (ytId ? `https://img.youtube.com/vi/${ytId}/hqdefault.jpg` : '')
       return {
         title: String(item.title || '').trim(),
         artist: String(item.artist || '').trim(),
         animeTitle: String(item.genre || '').trim(),
-        artworkUrl: String(item.artwork || '').trim(),
-        videoUrl: ytId ? ytUrl : '',
+        artworkUrl: artwork,
+        videoUrl: ytId ? `https://youtu.be/${ytId}` : '',
         youtubeId: ytId || '',
         audioPreviewUrl: previewUrl,
+        spotifyUrl: String(item.spotifyUrl || '').trim(),
+        source: item.source || source,
         hasYouTubeVideo: Boolean(ytId),
         isPreviewOnly: !ytId && Boolean(previewUrl),
-        source: item.source || source
+        needsMediaConfig: !ytId && !previewUrl,
+        playableForQuiz: Boolean(ytId)
       }
     })
+
+    return {
+      results,
+      suggestions: Array.isArray(data?.suggestions) ? data.suggestions : []
+    }
   }
 
-  #mergeImportedCandidates(candidates) {
+  /**
+   * Uses `/api/search?source=youtube` to discover candidate YouTube videos for a song
+   * and scores them against title, artist, anime, and official-upload signals while flagging
+   * covers, remixes, nightcore, or live versions so the user can confirm accurately.
+   */
+  async discoverYouTubeCandidates(song, { limit = 6, fetchImpl = globalThis.fetch } = {}) {
+    const queryParts = [song?.title, song?.artist, song?.animeTitle && song.animeTitle !== 'Music Library' ? song.animeTitle : '', 'official']
+      .filter(Boolean)
+      .join(' ')
+    if (!queryParts.trim()) return []
+
+    const { results } = await this.searchExistingEndpoint(queryParts, {
+      source: 'youtube',
+      limit,
+      fetchImpl
+    })
+
+    const targetTitle = normalizeText(song?.title || '')
+    const targetArtist = normalizeText(song?.artist || '')
+    const targetAnime = normalizeText(song?.animeTitle || '')
+
+    return results
+      .filter((r) => Boolean(r.youtubeId))
+      .map((cand) => {
+        const candTitle = normalizeText(cand.title)
+        const candArtist = normalizeText(cand.artist)
+        let matchScore = 0
+        const warnings = []
+
+        if (targetTitle && (candTitle.includes(targetTitle) || targetTitle.includes(candTitle))) {
+          matchScore += 45
+        } else {
+          // Token overlap
+          const tokens = targetTitle.split(' ').filter((w) => w.length > 2)
+          const hits = tokens.filter((w) => candTitle.includes(w)).length
+          if (tokens.length > 0) matchScore += Math.round((hits / tokens.length) * 35)
+        }
+
+        if (targetArtist && (candArtist.includes(targetArtist) || candTitle.includes(targetArtist))) {
+          matchScore += 25
+        }
+        if (targetAnime && targetAnime !== 'music library' && candTitle.includes(targetAnime)) {
+          matchScore += 15
+        }
+
+        if (/\b(official|music video|mv|creditless|opening|ending|op|ed|theme)\b/i.test(cand.title) || /official|vevo|topic/i.test(cand.artist)) {
+          matchScore += 15
+        }
+
+        if (/\b(cover|remix|nightcore|8d|slowed|reverb|karaoke|piano|guitar|live)\b/i.test(cand.title)) {
+          matchScore -= 30
+          warnings.push('May be a cover, remix, or alternate version')
+        }
+
+        return {
+          ...cand,
+          matchScore: clamp100(matchScore),
+          warnings
+        }
+      })
+      .sort((a, b) => b.matchScore - a.matchScore)
+  }
+
+  importCandidatesBatch(candidates) {
     let imported = 0
     let previewOnlyCount = 0
     let needsConfigCount = 0
@@ -400,11 +481,7 @@ export class MediaCatalog {
     let imported = 0
     let skipped = 0
     for (const item of list) {
-      if (!item?.title) {
-        skipped += 1
-        continue
-      }
-      if (this.#isDuplicateCandidate(item)) {
+      if (!item?.title || this.#isDuplicateCandidate(item)) {
         skipped += 1
         continue
       }
@@ -421,7 +498,7 @@ function normalizeSegments(rawSegments, fallbackStart, fallbackDuration, fallbac
     const cleaned = rawSegments
       .map((seg, idx) => ({
         start: Math.max(0, Number(seg.start ?? seg.clipStart) || 0),
-        duration: Math.max(2, Math.min(60, Number(seg.duration ?? seg.clipDuration) || 10)),
+        duration: Math.max(2, Math.min(120, Number(seg.duration ?? seg.clipDuration) || 30)),
         label: String(seg.label || seg.section || (idx === 0 ? MUSICAL_SECTIONS.CHORUS : `Segment ${idx + 1}`))
       }))
       .filter((s) => s.duration >= 2)
@@ -430,7 +507,7 @@ function normalizeSegments(rawSegments, fallbackStart, fallbackDuration, fallbac
   return [
     {
       start: Math.max(0, Number(fallbackStart) || 0),
-      duration: Math.max(2, Math.min(60, Number(fallbackDuration) || 20)),
+      duration: Math.max(2, Math.min(120, Number(fallbackDuration) || 30)),
       label: fallbackSection || MUSICAL_SECTIONS.CHORUS
     }
   ]

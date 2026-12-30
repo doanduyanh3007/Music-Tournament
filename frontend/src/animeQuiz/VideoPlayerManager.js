@@ -1,5 +1,7 @@
-import { PLAYER_STATES, VIDEO_SOURCE_TYPES } from './types.js'
+import { PLAYER_STATES, STORAGE_KEYS, VIDEO_SOURCE_TYPES } from './types.js'
+import { readVersionedData, writeVersionedData } from './storageSchema.js'
 
+const DEFAULT_VOLUME = 35
 let ytApiPromise = null
 
 export function extractYouTubeId(url) {
@@ -55,15 +57,20 @@ function loadYouTubeIframeApi() {
 /**
  * Reliable single-active-player video manager for Anime Music Quiz.
  *
- * - Displays actual YouTube video via YouTube IFrame Player API (or direct MP4/WebM).
- * - Supports single-segment and sequential multi-segment timestamp playback
- *   (e.g. Intro 0:00-0:07 -> natural transition -> Chorus 1:02-1:12 -> stop).
- * - Does not fake volume fades when the YouTube IFrame API cannot perform reliable fades.
- * - Cleans up the previous player before loading a new question; prevents simultaneous players.
- * - Reports unavailable/private/deleted/embed-blocked videos honestly without static images.
+ * Fixes in Hotfix:
+ * - Default playback volume set to 35% and persisted in `animeMusicQuiz.v1.settings`
+ *   across question transitions and sessions for both YouTube and MP4/WebM.
+ * - True `resume()` tracking remaining segment duration so pause/resume stays synced.
+ * - Minimizes YouTube answer leakage (`controls: 0`, `iv_load_policy: 3`, `fs: 0`, `disablekb: 1`, `rel: 0`).
+ * - Prevents old playback callbacks from affecting subsequent questions via `currentMountId`.
  */
 export class VideoPlayerManager {
-  constructor() {
+  constructor(storage = null) {
+    this.storage = storage
+    const savedPrefs = readVersionedData(this.storage, STORAGE_KEYS.SETTINGS, {
+      defaultValue: { volume: DEFAULT_VOLUME, muted: false }
+    })
+
     this.ytPlayer = null
     this.videoEl = null
     this.clipStopTimer = null
@@ -74,6 +81,8 @@ export class VideoPlayerManager {
     this.listeners = new Set()
     this.activeSegments = []
     this.activeSegmentIndex = 0
+    this.segmentStartedAtMs = 0
+    this.remainingSegmentMs = 0
     this.onAllSegmentsEnd = null
     this.state = {
       status: PLAYER_STATES.IDLE,
@@ -81,13 +90,20 @@ export class VideoPlayerManager {
       url: '',
       errorMessage: '',
       clipStart: 0,
-      clipDuration: 20,
+      clipDuration: 30,
       segments: [],
       currentSegmentIndex: 0,
       currentSegmentLabel: '',
-      volume: 80,
-      muted: false
+      volume: typeof savedPrefs?.volume === 'number' ? clampVol(savedPrefs.volume) : DEFAULT_VOLUME,
+      muted: Boolean(savedPrefs?.muted)
     }
+  }
+
+  #saveAudioPrefs() {
+    writeVersionedData(this.storage, STORAGE_KEYS.SETTINGS, {
+      volume: this.state.volume,
+      muted: this.state.muted
+    })
   }
 
   subscribe(fn) {
@@ -122,7 +138,7 @@ export class VideoPlayerManager {
       sourceType,
       youtubeId: ytId || null,
       clipStart: Math.max(0, Number(nextItem.clipStart) || 0),
-      clipDuration: Math.max(2, Number(nextItem.clipDuration) || 20),
+      clipDuration: Math.max(2, Number(nextItem.clipDuration) || 30),
       segmentCount: Array.isArray(nextItem.segments) ? nextItem.segments.length : 1
     }
     return { ...this.preloadedNext }
@@ -146,9 +162,7 @@ export class VideoPlayerManager {
       try {
         this.ytPlayer.stopVideo?.()
         this.ytPlayer.destroy?.()
-      } catch {
-        // Ignore teardown failures
-      }
+      } catch {}
       this.ytPlayer = null
     }
     if (this.videoEl) {
@@ -158,13 +172,12 @@ export class VideoPlayerManager {
         this.videoEl.pause()
         this.videoEl.removeAttribute('src')
         this.videoEl.load()
-      } catch {
-        // Ignore
-      }
+      } catch {}
       this.videoEl = null
     }
     this.activeSegments = []
     this.activeSegmentIndex = 0
+    this.remainingSegmentMs = 0
     this.onAllSegmentsEnd = null
     this.#setState({
       status: PLAYER_STATES.IDLE,
@@ -183,7 +196,7 @@ export class VideoPlayerManager {
     url = '',
     sourceType = '',
     clipStart = 0,
-    clipDuration = 20,
+    clipDuration = 30,
     segments = null,
     availabilityStatus = 'available',
     onSegmentEnd = null,
@@ -202,7 +215,7 @@ export class VideoPlayerManager {
         }))
       : [{
           start: Math.max(0, Number(clipStart) || 0),
-          duration: Math.max(2, Number(clipDuration) || 20),
+          duration: Math.max(2, Number(clipDuration) || 30),
           label: 'Clip'
         }]
 
@@ -302,6 +315,8 @@ export class VideoPlayerManager {
           disablekb: 1,
           modestbranding: 1,
           rel: 0,
+          iv_load_policy: 3,
+          fs: 0,
           playsinline: 1,
           start: Math.floor(firstSegment.start),
           origin: typeof window !== 'undefined' ? window.location.origin : ''
@@ -310,7 +325,7 @@ export class VideoPlayerManager {
           onReady: (ev) => {
             if (this.currentMountId !== mountId) return
             clearTimeout(this.loadTimeoutTimer)
-            ev.target.setVolume(this.state.muted ? 0 : this.state.volume)
+            this.#applyVolumeToYouTube(ev.target)
             this.#playSegmentAt(mountId, 0)
             onReady?.()
           },
@@ -318,6 +333,7 @@ export class VideoPlayerManager {
             if (this.currentMountId !== mountId) return
             if (ev.data === YT.PlayerState.PLAYING) {
               clearTimeout(this.loadTimeoutTimer)
+              this.#applyVolumeToYouTube(ev.target)
               if (this.state.status === PLAYER_STATES.LOADING || this.state.status === PLAYER_STATES.TRANSITIONING) {
                 this.#setState({ status: PLAYER_STATES.PLAYING })
               }
@@ -352,6 +368,19 @@ export class VideoPlayerManager {
     }
   }
 
+  #applyVolumeToYouTube(target) {
+    if (!target) return
+    try {
+      if (this.state.muted || this.state.volume === 0) {
+        target.mute?.()
+        target.setVolume?.(0)
+      } else {
+        target.unMute?.()
+        target.setVolume?.(this.state.volume)
+      }
+    } catch {}
+  }
+
   #mountHtml5Video({ mountId, videoEl, url, firstSegment, onReady }) {
     if (!videoEl) {
       this.#setState({
@@ -369,7 +398,7 @@ export class VideoPlayerManager {
     videoEl.onloadedmetadata = () => {
       if (this.currentMountId !== mountId) return
       clearTimeout(this.loadTimeoutTimer)
-      this.#playSegmentAt(mountId, 0, firstSegment)
+      this.#playSegmentAt(mountId, 0)
       onReady?.()
     }
 
@@ -405,6 +434,7 @@ export class VideoPlayerManager {
     }
 
     this.activeSegmentIndex = segIdx
+    this.remainingSegmentMs = seg.duration * 1000
     this.#setState({
       currentSegmentIndex: segIdx,
       currentSegmentLabel: seg.label,
@@ -414,14 +444,17 @@ export class VideoPlayerManager {
 
     if (this.ytPlayer) {
       try {
+        this.#applyVolumeToYouTube(this.ytPlayer)
         this.ytPlayer.seekTo(seg.start, true)
         this.ytPlayer.playVideo()
         this.#setState({ status: PLAYER_STATES.PLAYING })
-        this.#armSegmentEndTimer(mountId, seg.duration)
+        this.#armSegmentEndTimer(mountId, this.remainingSegmentMs)
       } catch {
         this.#setState({ status: PLAYER_STATES.ERROR, errorMessage: 'Failed to seek YouTube segment.' })
       }
     } else if (this.videoEl) {
+      this.videoEl.muted = this.state.muted
+      this.videoEl.volume = this.state.muted ? 0 : this.state.volume / 100
       try {
         if (Number.isFinite(this.videoEl.duration) && seg.start < this.videoEl.duration) {
           this.videoEl.currentTime = seg.start
@@ -430,7 +463,7 @@ export class VideoPlayerManager {
       this.videoEl.play().then(() => {
         if (this.currentMountId !== mountId) return
         this.#setState({ status: PLAYER_STATES.PLAYING })
-        this.#armSegmentEndTimer(mountId, seg.duration)
+        this.#armSegmentEndTimer(mountId, this.remainingSegmentMs)
       }).catch(() => {
         if (this.currentMountId !== mountId) return
         this.#setState({
@@ -441,19 +474,21 @@ export class VideoPlayerManager {
     }
   }
 
-  #armSegmentEndTimer(mountId, durationSec) {
+  #armSegmentEndTimer(mountId, durationMs) {
     if (this.clipStopTimer) clearTimeout(this.clipStopTimer)
+    this.segmentStartedAtMs = Date.now()
+    this.remainingSegmentMs = Math.max(100, durationMs)
     this.clipStopTimer = setTimeout(() => {
       if (this.currentMountId !== mountId) return
+      this.remainingSegmentMs = 0
       this.#advanceOrFinish(mountId)
-    }, durationSec * 1000)
+    }, this.remainingSegmentMs)
   }
 
   #advanceOrFinish(mountId) {
     if (this.currentMountId !== mountId) return
     const nextIdx = this.activeSegmentIndex + 1
     if (nextIdx < this.activeSegments.length) {
-      // Short natural pause transition between multi-segment timestamps (no fake volume fade)
       try {
         this.ytPlayer?.pauseVideo?.()
         this.videoEl?.pause?.()
@@ -461,7 +496,7 @@ export class VideoPlayerManager {
       this.#setState({ status: PLAYER_STATES.TRANSITIONING })
       this.transitionTimer = setTimeout(() => {
         this.#playSegmentAt(mountId, nextIdx)
-      }, 450)
+      }, 400)
     } else {
       this.pause()
       this.#setState({ status: PLAYER_STATES.ENDED })
@@ -473,6 +508,8 @@ export class VideoPlayerManager {
     if (this.clipStopTimer) {
       clearTimeout(this.clipStopTimer)
       this.clipStopTimer = null
+      const elapsed = Date.now() - this.segmentStartedAtMs
+      this.remainingSegmentMs = Math.max(0, this.remainingSegmentMs - Math.max(0, elapsed))
     }
     if (this.transitionTimer) {
       clearTimeout(this.transitionTimer)
@@ -487,6 +524,30 @@ export class VideoPlayerManager {
     }
   }
 
+  /**
+   * Resumes playback from the paused position for the remaining segment duration.
+   */
+  resume() {
+    if (this.state.status !== PLAYER_STATES.PAUSED) return
+    const mountId = this.currentMountId
+    if (this.remainingSegmentMs <= 150) {
+      this.#advanceOrFinish(mountId)
+      return
+    }
+    try {
+      if (this.ytPlayer) {
+        this.#applyVolumeToYouTube(this.ytPlayer)
+        this.ytPlayer.playVideo()
+      } else if (this.videoEl) {
+        this.videoEl.muted = this.state.muted
+        this.videoEl.volume = this.state.muted ? 0 : this.state.volume / 100
+        this.videoEl.play()
+      }
+      this.#setState({ status: PLAYER_STATES.PLAYING })
+      this.#armSegmentEndTimer(mountId, this.remainingSegmentMs)
+    } catch {}
+  }
+
   replaySegment() {
     const mountId = this.currentMountId
     if (this.activeSegments.length === 0) return
@@ -494,10 +555,11 @@ export class VideoPlayerManager {
   }
 
   setVolume(vol) {
-    const v = Math.max(0, Math.min(100, Number(vol) || 0))
+    const v = clampVol(vol)
     this.#setState({ volume: v, muted: v === 0 })
+    this.#saveAudioPrefs()
+    this.#applyVolumeToYouTube(this.ytPlayer)
     try {
-      this.ytPlayer?.setVolume?.(v)
       if (this.videoEl) {
         this.videoEl.volume = v / 100
         this.videoEl.muted = v === 0
@@ -508,13 +570,14 @@ export class VideoPlayerManager {
   toggleMute() {
     const nextMuted = !this.state.muted
     this.#setState({ muted: nextMuted })
+    this.#saveAudioPrefs()
+    this.#applyVolumeToYouTube(this.ytPlayer)
     try {
-      if (nextMuted) this.ytPlayer?.mute?.()
-      else {
-        this.ytPlayer?.unMute?.()
-        this.ytPlayer?.setVolume?.(this.state.volume)
-      }
       if (this.videoEl) this.videoEl.muted = nextMuted
     } catch {}
   }
+}
+
+function clampVol(v) {
+  return Math.max(0, Math.min(100, Math.round(Number(v) || 0)))
 }

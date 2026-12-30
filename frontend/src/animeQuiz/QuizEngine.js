@@ -13,6 +13,7 @@ import { ChallengeScheduler } from './ChallengeScheduler.js'
 
 export const SESSION_STATES = Object.freeze({
   IDLE: 'idle',
+  CHALLENGE_INTRO: 'challenge_intro',
   PLAYING: 'playing',
   PAUSED: 'paused',
   FEEDBACK: 'question_feedback',
@@ -33,12 +34,7 @@ export const DEFAULT_SESSION_SETTINGS = Object.freeze({
 })
 
 /**
- * Core single-player Anime Music Quiz state machine (MVP).
- * Integrates:
- * - DifficultyEvaluationService
- * - MusicStructureAnalyzer + QuestionManager
- * - ChallengeScheduler (Speed Challenge & Short Memory)
- * - PersistenceService (Personal Best, stats, review, refresh-safe active session)
+ * Core single-player Anime Music Quiz state machine.
  */
 export class QuizEngine {
   constructor({
@@ -139,6 +135,7 @@ export class QuizEngine {
       ? practiceQuestions.map((q, idx) => ({ ...q, questionNumber: idx + 1 }))
       : this.questionManager.generateSessionQuestions({
           requestedCount: config.questionCount,
+          answerTimeSeconds: config.answerTimeSeconds,
           difficultyPreference: config.difficultyPreference,
           allowSongReuse: Boolean(config.allowSongReuse)
         })
@@ -147,15 +144,19 @@ export class QuizEngine {
       ? {}
       : this.challengeScheduler.schedule(questions.length, config.challengePreset)
 
+    const initialStatus = challengeSchedule[0]
+      ? SESSION_STATES.CHALLENGE_INTRO
+      : SESSION_STATES.PLAYING
+
     this.session = {
       sessionId: `aq-sess-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      status: SESSION_STATES.PLAYING,
+      status: initialStatus,
       config,
       questions,
       challengeSchedule,
       currentIndex: 0,
       quizScore: 0,
-      challengeBonus: 0, // Strictly isolated from quizScore
+      challengeBonus: 0,
       streak: 0,
       bestStreak: 0,
       correctCount: 0,
@@ -176,6 +177,21 @@ export class QuizEngine {
     this.persistenceService.saveActiveSession(this.session)
     this.#emit()
     return this.getState()
+  }
+
+  /**
+   * Transitions from Special Round Announcement into active playback + countdown.
+   * Ensures announcement time never consumes question time.
+   */
+  beginChallengeRound() {
+    if (!this.session || this.session.status !== SESSION_STATES.CHALLENGE_INTRO) return false
+    const q = this.session.questions[this.session.currentIndex]
+    const ch = this.session.challengeSchedule?.[this.session.currentIndex] || null
+    this.session.runtime = this.#createQuestionRuntime(q, ch, this.session.config)
+    this.session.status = SESSION_STATES.PLAYING
+    this.persistenceService.saveActiveSession(this.session)
+    this.#emit()
+    return true
   }
 
   restoreSavedSession() {
@@ -199,7 +215,11 @@ export class QuizEngine {
   }
 
   #createQuestionRuntime(question, challenge, config) {
-    const timeLimit = challenge?.timeLimitOverride || config.answerTimeSeconds
+    let timeLimit = challenge?.timeLimitOverride || config.answerTimeSeconds
+    if (!challenge && Array.isArray(question?.segments) && question.segments.length > 1) {
+      const combined = question.segments.reduce((acc, s) => acc + (Number(s.duration) || 0), 0)
+      if (combined > timeLimit) timeLimit = combined
+    }
     return {
       questionId: question?.questionId,
       timeLimit,
@@ -490,13 +510,12 @@ export class QuizEngine {
       return this.completeSession()
     }
 
+    const nextQ = this.session.questions[nextIdx]
+    const nextChallenge = this.session.challengeSchedule?.[nextIdx] || null
+
     this.session.currentIndex = nextIdx
-    this.session.runtime = this.#createQuestionRuntime(
-      this.session.questions[nextIdx],
-      this.session.challengeSchedule?.[nextIdx] || null,
-      this.session.config
-    )
-    this.session.status = SESSION_STATES.PLAYING
+    this.session.runtime = this.#createQuestionRuntime(nextQ, nextChallenge, this.session.config)
+    this.session.status = nextChallenge ? SESSION_STATES.CHALLENGE_INTRO : SESSION_STATES.PLAYING
     this.persistenceService.saveActiveSession(this.session)
     this.#emit()
     return this.getState()

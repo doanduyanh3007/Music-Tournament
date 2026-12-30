@@ -154,6 +154,18 @@ function handleAddSource(input) {
   selectedRecord.value = created
 }
 
+function handleConfirmYouTube(id, payload) {
+  const updated = catalog.confirmYouTubeSource(id, payload)
+  refreshSnapshots()
+  if (selectedRecord.value?.id === id) selectedRecord.value = updated
+}
+
+function handleImportBatch(items, done) {
+  const res = catalog.importCandidatesBatch(items)
+  refreshSnapshots()
+  done?.(res)
+}
+
 function handleUpdateSource(id, updates) {
   const updated = catalog.updateRecord(id, updates)
   refreshSnapshots()
@@ -260,14 +272,6 @@ onUnmounted(() => {
             ⌂ Setup & Library
           </button>
           <button
-            v-if="activeView !== 'play'"
-            class="aq-btn aq-btn-secondary aq-btn-sm"
-            :class="{ active: activeView === 'stage' }"
-            @click="activeView = 'stage'"
-          >
-            🎬 Video Stage
-          </button>
-          <button
             class="aq-btn aq-btn-ghost aq-btn-sm"
             @click="fullBleed = !fullBleed"
           >
@@ -291,9 +295,12 @@ onUnmounted(() => {
         :saved-session="savedSession"
         :personal-stats="personalStats"
         :search-library="(q, src) => catalog.searchExistingEndpoint(q, { source: src })"
+        :discover-youtube="(song) => catalog.discoverYouTubeCandidates(song)"
         :analyze-song-structure="(song, force) => structureAnalyzer.analyzeSong(song, { force })"
         :get-cached-analysis="(id) => structureAnalyzer.getCachedAnalysis(id)"
         @add-source="handleAddSource"
+        @import-batch="handleImportBatch"
+        @confirm-youtube="handleConfirmYouTube"
         @update-source="handleUpdateSource"
         @remove-source="handleRemoveSource"
         @verify-demo="handleVerifyDemo"
